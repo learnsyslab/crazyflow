@@ -11,8 +11,9 @@ import io
 import itertools
 import logging
 import sys
+from collections.abc import Generator
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 from unittest.mock import patch
 
 import imageio_ffmpeg
@@ -21,6 +22,7 @@ import matplotlib.pyplot as plt
 import mujoco
 import numpy as np
 from matplotlib import animation
+from matplotlib.text import Text
 
 from crazyflow.sim import Sim
 
@@ -30,6 +32,8 @@ CRF = "28"
 # The initial free camera of the interactive viewer
 CAM_CONFIG = {"lookat": [0.0, 0.0, 0.0], "distance": 2.0, "azimuth": 90.0, "elevation": -45.0}
 MAX_SVG_BYTES = 500_000
+# Colors of the dark docs theme. Videos cannot be transparent, so they get the page background
+DARK_BACKGROUND, DARK_FOREGROUND = "#1e2129", "#d5d7e2"
 
 
 class Video:
@@ -42,8 +46,8 @@ class Video:
         self.n_frames = 0
         self.t = None
 
-    def add(self, t: float | None, render: Callable[[], np.ndarray]) -> bool:
-        """Render and write a frame if the video needs it, checking the fps at sim time ``t``."""
+    def due(self, t: float | None = None) -> bool:
+        """Count a frame of the example and return whether the video records it."""
         if t is not None:
             dt = t - self.t if self.t is not None else 0.0
             assert dt <= 0 or np.isclose(dt, 1 / EXAMPLE_FPS, atol=1e-4), (
@@ -51,9 +55,11 @@ class Video:
             )
             self.t = t
         self.n_frames += 1
-        if (self.n_frames - 1) % (EXAMPLE_FPS // FPS):
-            return False
-        frame = np.ascontiguousarray(render())
+        return (self.n_frames - 1) % (EXAMPLE_FPS // FPS) == 0
+
+    def write(self, frame: np.ndarray):
+        """Write a frame, opening the file on the first one."""
+        frame = np.ascontiguousarray(frame)
         if self.writer is None:
             self.writer = imageio_ffmpeg.write_frames(
                 str(self.path),
@@ -66,30 +72,90 @@ class Video:
             )
             self.writer.send(None)
         self.writer.send(frame)
-        return True
 
-    def close(self):
+    def finish(self):
         """Finish writing the video."""
         if self.writer is not None:
             self.writer.close()
 
 
+@contextlib.contextmanager
+def dark_theme(fig: plt.Figure) -> Generator[None]:
+    """Restyle a figure for the dark docs theme while the context is active."""
+    texts = {text: text.get_color() for text in fig.findobj(Text)}
+    spines = {spine: spine.get_edgecolor() for ax in fig.axes for spine in ax.spines.values()}
+    faces = {artist: artist.get_facecolor() for artist in (fig, *fig.axes)}
+    for text in texts:
+        text.set_color(DARK_FOREGROUND)
+    for spine in spines:
+        spine.set_edgecolor(DARK_FOREGROUND)
+    for artist in faces:
+        artist.set_facecolor(DARK_BACKGROUND)
+    for ax in fig.axes:
+        ax.tick_params(colors=DARK_FOREGROUND)
+    yield
+    for text, color in texts.items():
+        text.set_color(color)
+    for spine, color in spines.items():
+        spine.set_edgecolor(color)
+    for artist, color in faces.items():
+        artist.set_facecolor(color)
+    for ax in fig.axes:
+        ax.tick_params(axis="x", colors=plt.rcParams["xtick.color"])
+        ax.tick_params(axis="y", colors=plt.rcParams["ytick.color"])
+
+
+class FigureVideo(animation.AbstractMovieWriter):
+    """A movie writer that saves a figure as both light and dark videos."""
+
+    def __init__(self, fig: plt.Figure, path: Path):
+        """Initialize the video writers."""
+        super().__init__()
+        self.fig = fig
+        self.light = Video(path.with_suffix(".mp4"))
+        self.dark = Video(path.with_name(f"{path.name}-dark.mp4"))
+
+    def setup(self, fig: plt.Figure, outfile: str, dpi: float | None = None):
+        """Do nothing, the videos open on their first frame."""
+
+    def grab_frame(self, **savefig_kwargs: Any):
+        """Record the current state of the figure in both themes."""
+        if self.light.due():
+            self.light.write(self._draw())
+        if self.dark.due():
+            self.dark.write(self._draw_dark())
+
+    def finish(self):
+        """Finish writing both videos."""
+        self.light.finish()
+        self.dark.finish()
+
+    def _draw(self) -> np.ndarray:
+        self.fig.canvas.draw()
+        return np.asarray(self.fig.canvas.buffer_rgba())[..., :3]
+
+    def _draw_dark(self) -> np.ndarray:
+        with dark_theme(self.fig):
+            return self._draw()
+
+
 def save_figure(fig: plt.Figure, path: Path, anim: animation.FuncAnimation | None):
-    """Save an animation as mp4 and a figure as svg, or as png if the svg is too large."""
+    """Save an animation as mp4 and a figure as svg, or png if the svg is too large.
+
+    Also saves a copy with a ``-dark`` suffix for the dark docs theme.
+    """
     if anim is not None:
-        anim.save(
-            path.with_suffix(".mp4"),
-            writer="ffmpeg",
-            codec="h264",
-            extra_args=["-crf", CRF, "-movflags", "+faststart"],
-        )
+        anim.save(path.with_suffix(".mp4"), writer=FigureVideo(fig, path))
         return
-    svg = io.BytesIO()
-    fig.savefig(svg, format="svg")
-    if svg.tell() <= MAX_SVG_BYTES:
-        path.with_suffix(".svg").write_bytes(svg.getvalue())
-    else:
-        fig.savefig(path.with_suffix(".png"), dpi=150)
+    themes = {path.name: contextlib.nullcontext(), f"{path.name}-dark": dark_theme(fig)}
+    for name, theme in themes.items():
+        with theme:
+            svg = io.BytesIO()
+            fig.savefig(svg, format="svg", transparent=True)
+            if svg.tell() <= MAX_SVG_BYTES:
+                path.with_name(f"{name}.svg").write_bytes(svg.getvalue())
+            else:
+                fig.savefig(path.with_name(f"{name}.png"), dpi=150, transparent=True)
 
 
 def parse_cam_config(text: str) -> dict[str, float | list[float]]:
@@ -112,11 +178,10 @@ def capture(
 ):
     """Run the example and save the requested kinds of media to ``out``."""
     plt.switch_backend("Agg")
-    plt.rcParams["animation.ffmpeg_path"] = imageio_ffmpeg.get_ffmpeg_exe()
     sim_render = Sim.render
     func_animation_init = animation.FuncAnimation.__init__
     videos: list[Video] = []
-    figure_videos: dict[plt.Figure, Video] = {}
+    figure_videos: dict[plt.Figure, FigureVideo] = {}
     animations = {}
     plot_ids = itertools.count(1)
 
@@ -145,11 +210,9 @@ def capture(
                 sim.viewer.viewer.vopt.geomgroup[:] = [
                     group in docs_geomgroup for group in range(mujoco.mjNGROUP)
                 ]
-        rendered = videos[-1].add(
-            float(sim.time[world, 0]),
-            lambda: sim_render(sim, "rgb_array", world, camera, cam_config, WIDTH, HEIGHT),
-        )
-        if not rendered:  # Only a render clears the markers, so drop those of skipped frames
+        if videos[-1].due(float(sim.time[world, 0])):
+            videos[-1].write(sim_render(sim, "rgb_array", world, camera, cam_config, WIDTH, HEIGHT))
+        else:  # Only a render clears the markers, so drop those of skipped frames
             sim.viewer.viewer._markers.clear()
 
     def func_animation(self: animation.FuncAnimation, fig: plt.Figure, *args: Any, **kwargs: Any):
@@ -169,9 +232,8 @@ def capture(
         for num in plt.get_fignums():
             fig = plt.figure(num)
             if fig not in figure_videos:
-                figure_videos[fig] = Video(out / f"plot-{next(plot_ids):02d}.mp4")
-            fig.canvas.draw()
-            figure_videos[fig].add(None, lambda: np.asarray(fig.canvas.buffer_rgba())[..., :3])
+                figure_videos[fig] = FigureVideo(fig, out / f"plot-{next(plot_ids):02d}")
+            figure_videos[fig].grab_frame()
 
     sys.argv = [str(example), *(["--plot"] if "plot" in kinds else [])]
     spec = importlib.util.spec_from_file_location("__main__", example)
@@ -197,7 +259,7 @@ def capture(
             spec.loader.exec_module(module)
     finally:
         for video in [*videos, *figure_videos.values()]:
-            video.close()
+            video.finish()
     if "output" in kinds and output.getvalue().strip():
         (out / "output.txt").write_text(output.getvalue())
 
