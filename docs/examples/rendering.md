@@ -6,17 +6,11 @@ Crazyflow has two renderers. MuJoCo renders the simulated geometry, and gaussian
 
 ## MuJoCo rendering
 
-Rendering RGB-D images, changing materials at runtime, raycasting depth, drawing trajectories, and configuring the viewer camera. See [MuJoCo Rendering](../user-guide/mujoco-rendering.md) for the rendering modes and cameras.
+Rendering RGB-D images, raycasting depth, drawing trajectories, and configuring the viewer camera. See [MuJoCo Rendering](../user-guide/mujoco-rendering.md) for the rendering modes and cameras.
 
 ### Cameras and RGBD
 
 --8<-- example "examples/rendering/cameras.py" media="plot,output"
-
----
-
-### LED deck and materials
-
---8<-- example "examples/rendering/led_deck.py" media="video" cam_config="distance=1.6 elevation=-45 lookat=0.5,0.5,1.4"
 
 ---
 
