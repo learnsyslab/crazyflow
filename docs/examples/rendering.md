@@ -26,6 +26,12 @@ Rendering RGB-D images, changing materials at runtime, raycasting depth, drawing
 
 ---
 
+### RGB-D camera
+
+--8<-- example "examples/rendering/rgbd_camera.py" media="plot"
+
+---
+
 ### Drawing trajectories
 
 --8<-- example "examples/rendering/draw_line.py"
