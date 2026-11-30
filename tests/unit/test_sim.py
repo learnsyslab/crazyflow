@@ -20,7 +20,6 @@ from crazyflow.sim import Dynamics, Sim
 from crazyflow.sim.data import ControlData, SimData
 from crazyflow.sim.integration import Integrator
 from crazyflow.sim.sim import rotor_vel_limits, sync_sim2mjx
-from crazyflow.sim.visualize import change_material
 
 if TYPE_CHECKING:
     from typing import Any
@@ -522,28 +521,18 @@ def test_spec_copy_during_attach():
 @pytest.mark.parametrize("fused", [False, True])
 @pytest.mark.parametrize("n_drones", [3, 17])
 def test_drone_meshes_shared(n_drones: int, fused: bool):
-    """The drone's visual meshes are shared across instances, not copied per drone.
-
-    Regression test for per-drone mesh duplication: ``attach_body`` copies the drone meshes for
-    every instance, which makes ``compile()`` memory and time grow linearly with ``n_drones``. With
-    sharing, the compiled mesh count is independent of the number of drones.
-    """
+    """The drone's visual meshes are shared across instances, not copied per drone."""
     single = Sim(n_drones=1, fused_mjx_model=fused, device="cpu")
     multi = Sim(n_drones=n_drones, fused_mjx_model=fused, device="cpu")
     n_single, n_multi = single.mj_model.nmesh, multi.mj_model.nmesh
     assert n_single > 0, "expected the drone to define visual meshes"
+    # Drone meshes should be deduplicated by crazyflow during model construction
     assert n_multi == n_single, f"mismatched mesh count: {single=} vs {multi=} for {n_drones=}"
     # Every drone is still present as a distinct mocap body with the ``{i}:{body}`` naming.
     assert multi.mj_model.nmocap == n_drones
     body = "drone_fused" if fused else "drone"
     ids = {multi.mj_model.body(f"{i}:{body}").id for i in range(n_drones)}
     assert len(ids) == n_drones, "each drone must be a distinct body"
-    # Materials, unlike meshes, are kept per drone so each drone owns a distinct ``{i}:{mat}``
-    mat_ids = {
-        mujoco.mj_name2id(multi.mj_model, mujoco.mjtObj.mjOBJ_MATERIAL, f"{i}:led_bot")
-        for i in range(n_drones)
-    }
-    assert -1 not in mat_ids and len(mat_ids) == n_drones, "each drone needs its own material"
     single.close()
     multi.close()
 
@@ -607,56 +596,6 @@ def test_scan_results(dynamics: Dynamics):
     assert np.all(pos_loop_steps[..., 2] > 0.1), "Drones should have moved"
     assert np.allclose(pos_scan_steps, pos_loop_steps), "Scan results should be identical"
     sim.close()
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("drone", ["cf2x_L250", "cf2x_P250", "cf2x_T350", "cf21B_500"])
-@pytest.mark.parametrize("mat_name", ["led_top", "led_bot"])
-def test_change_material(device: str, drone: str, mat_name: str):
-    """change_material should broadcast RGBA/emission and update MuJoCo materials appropriately."""
-    n_drones = 2
-
-    sim = Sim(n_drones=n_drones, drone=drone, device=device)
-
-    drone_ids = np.array([0, 1], dtype=int)
-    # Distinct values per drone to assert that each material gets its own value
-    rgba = np.stack([0.42 * np.ones(4), 0.73 * np.ones(4)])
-    emission = np.array([0.42, 0.73])
-
-    change_material(sim, mat_name=mat_name, drone_ids=drone_ids, rgba=rgba, emission=emission)
-
-    mj_model = sim.mj_model
-    mat0 = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_MATERIAL, f"0:{mat_name}")
-    mat1 = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_MATERIAL, f"1:{mat_name}")
-    assert mat0 != mat1, "drones must not share the same material asset"
-    np.testing.assert_allclose(mj_model.mat_rgba[mat0], rgba[0])
-    np.testing.assert_allclose(mj_model.mat_rgba[mat1], rgba[1])
-    assert mj_model.mat_emission[mat0] == pytest.approx(emission[0])
-    assert mj_model.mat_emission[mat1] == pytest.approx(emission[1])
-
-
-@pytest.mark.unit
-def test_change_material_errors(device: str):
-    """Test that change_material raises the expected errors for bad inputs."""
-    n_drones = 2
-    sim = Sim(n_drones=n_drones, device=device)
-
-    drone_ids = np.array([0, 1], dtype=int)
-    rgba = np.ones((n_drones, 4), dtype=float)
-    emission = np.ones((n_drones,), dtype=float)
-
-    with pytest.raises(ValueError):
-        change_material(sim, mat_name="bad_mat", drone_ids=drone_ids, rgba=rgba, emission=emission)
-
-    with pytest.raises(ValueError, match="drone_ids must be 1D array"):
-        change_material(
-            sim, mat_name="led_top", drone_ids=np.array(2, dtype=int), rgba=rgba, emission=emission
-        )
-
-    with pytest.raises(ValueError, match=r"drone_ids must be in range \[0, 1\]"):
-        change_material(
-            sim, mat_name="led_top", drone_ids=np.arange(3, dtype=int), rgba=rgba, emission=emission
-        )
 
 
 @pytest.mark.unit

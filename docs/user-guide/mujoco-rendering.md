@@ -6,8 +6,6 @@ Crazyflow supports onscreen interactive rendering and offscreen RGB/depth captur
 
 <!-- IMAGE: Side-by-side RGB and depth frames from the FPV camera -->
 
-<!-- IMAGE: LED deck demo — 25 drones with per-drone colour and emission -->
-
 <!-- IMAGE: Collision box geometry vs default sphere geometry -->
 
 ## Render modes
@@ -63,20 +61,6 @@ render_fn = build_render_depth_fn(
 dist = render_fn(sim)
 ```
 
-## Changing materials at runtime
-
-`change_material` updates the RGBA colour and emission intensity of any named material on any subset of drones without rebuilding the model:
-
-<!-- notest: requires rendering -->
-```{ .python notest }
-import numpy as np
-from crazyflow.sim.visualize import change_material
-
-drone_ids = np.arange(sim.n_drones)
-change_material(sim, mat_name="led_top", drone_ids=drone_ids, rgba=np.array([1, 0.3, 0, 1]), emission=0.8)
-sim.render()
-```
-
 ## Rendering world 0 vs other worlds
 
 `sim.render()` always renders a single world at a time. Pass `world=<index>` to choose which one:
@@ -96,4 +80,3 @@ Rendering triggers an implicit synchronization between the JAX dynamics state (`
 - [MuJoCo Integration](mujoco.md) — how the scene is built, how to add objects, and sync internals
 - [Examples](../examples/rendering.md#cameras-and-rgbd) — FPV camera and RGBD capture
 - [Examples](../examples/rendering.md#raycasting-and-depth-sensing) — compiled depth renderer
-- [Examples](../examples/rendering.md#led-deck-and-materials) — per-drone colour control

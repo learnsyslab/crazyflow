@@ -368,30 +368,20 @@ class Sim:
         """Stamp the single attached drone body into ``n_drones`` instances by cloning its XML.
 
         Avoids the O(n_drones^2) cost and per-instance mesh copies of repeated ``attach_body``.
-        Only element ``name``s are re-prefixed ``0:`` -> ``i:``, so meshes and static materials stay
-        shared. Dynamic materials are duplicated per drone.
+        Only element ``name``s are re-prefixed ``0:`` -> ``i:``, so meshes and materials stay
+        shared.
         """
-        # Name prefixes of the drone's "dynamic" materials which get per-copy materials
-        _DYN_MATERIAL = ("0:led",)
         # Absolute meshdir so the serialized mesh file paths resolve when re-parsed from a string.
         spec.meshdir = str((self.drone_path.parent / drone_meshdir).resolve())
         root = ET.fromstring(spec.to_xml())
-        asset = root.find("asset")
         body0 = root.find(f".//body[@name='{drone0_body}']")
         frame = next(p for p in root.iter() if body0 in p)  # the body lives under the attach frame
-        dynamic = [m for m in asset.findall("material") if m.get("name").startswith(_DYN_MATERIAL)]
         for i in range(1, self.n_drones):
             body = copy.deepcopy(body0)
-            for el in body.iter():  # prefix unique names + dynamic-material refs. keep shared refs
+            for el in body.iter():  # prefix unique names, keep shared refs
                 if (name := el.get("name", "")).startswith("0:"):
                     el.set("name", f"{i}:{name[2:]}")
-                if (mat := el.get("material", "")).startswith(_DYN_MATERIAL):
-                    el.set("material", f"{i}:{mat[2:]}")
             frame.append(body)
-            for material in dynamic:
-                clone = copy.deepcopy(material)
-                clone.set("name", f"{i}:{material.get('name')[2:]}")
-                asset.append(clone)
         new_spec = mujoco.MjSpec.from_string(ET.tostring(root, encoding="unicode"))
         new_spec.copy_during_attach = True  # write-only, re-apply after from_string() drops it
         return new_spec
