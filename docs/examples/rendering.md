@@ -20,6 +20,12 @@ Rendering RGB-D images, raycasting depth, drawing trajectories, and configuring 
 
 ---
 
+### RGB-D camera
+
+--8<-- example "examples/rendering/rgbd_camera.py" media="plot"
+
+---
+
 ### Drawing trajectories
 
 --8<-- example "examples/rendering/draw_line.py"
