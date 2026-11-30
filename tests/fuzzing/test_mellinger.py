@@ -208,11 +208,6 @@ def test_attitude2force_torque(
     np.testing.assert_allclose(rot_err_i, ref_rot_err_i, atol=1e-6)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="TODO: Report the firmware levelling upside down in body rate mode once its z thrust "
-    "target turns negative",
-)
 @given(state=_states(), ctrl_state=_ctrl_states(), cmd=_body_rate_cmds())
 def test_body_rate2force_torque(
     state: tuple[NDArray, ...], ctrl_state: tuple[NDArray, ...], cmd: NDArray
