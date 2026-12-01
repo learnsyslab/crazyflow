@@ -1,7 +1,6 @@
 [cf2x_L250]
 [cf2x_L250.core]
 mass = 0.029  # The controller is using the wrong mass by default
-mass_thrust = 132000
 pwm_min = 7000
 pwm_max = 65535
 thrust_min = 0.012817578393224994  # in N per motor
@@ -41,7 +40,6 @@ int_err_max = [1.0, 1.0, 1500.0]
 [cf2x_P250]
 [cf2x_P250.core]
 mass = 0.029  # The controller is using the wrong mass by default
-mass_thrust = 132000
 pwm_min = 7000
 pwm_max = 65535
 thrust_min = 0.012817578393224994  # in N per motor
@@ -81,7 +79,6 @@ int_err_max = [1.0, 1.0, 1500.0]
 [cf2x_T350]
 [cf2x_T350.core]
 mass = 0.0325  # The controller is using the wrong mass by default
-mass_thrust = 132000
 pwm_min = 7000
 pwm_max = 65535
 thrust_min = 0.01922636758983749  # in N per motor
@@ -135,7 +132,6 @@ pwm_min = 7000.0
 pwm_max = 65535.0
 thrust_min = 0.02136263065537499 # in N per motor
 thrust_max = 0.2 # in N per motor
-mass_thrust = 132000
 torque_pwm_max = [32000.0, 32000.0, 32000.0]
 
 [cf21B_500.state2attitude]
@@ -175,7 +171,6 @@ pwm_min = 0
 pwm_max = 1
 thrust_min = 1 # in N per motor
 thrust_max = 12.13 # in N per motor
-mass_thrust = 0.02061006
 torque_pwm_max = [0.4882887, 0.4882887, 0.4882887]
 
 [hb_x500.state2attitude]
