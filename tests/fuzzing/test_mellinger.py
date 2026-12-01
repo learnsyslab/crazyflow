@@ -88,8 +88,6 @@ def _reference_step(
     """Run one step of a new firmware controller from the given state and integrators."""
     ctrl = cf.controllerMellinger_t()
     cf.controllerMellingerInit(ctrl)
-    # The firmware defaults to the mass of a bare drone, crazyflow to the mass of the model
-    ctrl.mass = load_params("mellinger", Drone.cf2x_L250)["core"]["mass"]
     ctrl.i_error_x, ctrl.i_error_y, ctrl.i_error_z = pos_err_i.tolist()
     # The firmware runs in the legacy Crazyflie frame with a flipped pitch axis
     ctrl.i_error_m_x, ctrl.i_error_m_y, ctrl.i_error_m_z = (rot_err_i * [1, -1, 1]).tolist()
@@ -133,6 +131,9 @@ def test_params(drone: Drone):
     np.testing.assert_allclose(state_params["int_err_max"], i_range, rtol=1e-6)
     i_range_m = [ctrl.i_range_m_xy, ctrl.i_range_m_xy, ctrl.i_range_m_z]
     np.testing.assert_allclose(attitude_params["int_err_max"], i_range_m, rtol=1e-6)
+    # The firmware is built for the Crazyflie 2 without the thrust upgrade kit
+    if drone in (Drone.cf2x_L250, Drone.cf2x_P250):
+        np.testing.assert_allclose(state_params["mass"], ctrl.mass, rtol=1e-6)
 
 
 @given(state=_states(), ctrl_state=_ctrl_states(), cmd=_state_cmds())
