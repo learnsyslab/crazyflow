@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import jax.numpy as jnp
 
-from crazyflow.control import Control
+from crazyflow.control import ControlMode
 from crazyflow.control.core import controllable as _controllable
 
 if TYPE_CHECKING:
@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 def state_control(data: SimData, controls: Array) -> SimData:
     """State control function."""
-    assert data.controls.mode == Control.state, f"control type {data.controls.mode} not enabled"
+    assert data.controls.mode == ControlMode.state, f"control type {data.controls.mode} not enabled"
     assert controls.shape == (data.core.n_worlds, data.core.n_drones, 16), "controls shape mismatch"
     controls = jnp.asarray(controls)
     data = data.replace(
@@ -33,7 +33,9 @@ def attitude_control(data: SimData, controls: Array) -> SimData:
     staging the controls, we ensure that the dynamics module sees the old controls until the
     controller updates at its correct frequency.
     """
-    assert data.controls.mode == Control.attitude, f"control type {data.controls.mode} not enabled"
+    assert data.controls.mode == ControlMode.attitude, (
+        f"control type {data.controls.mode} not enabled"
+    )
     assert controls.shape == (data.core.n_worlds, data.core.n_drones, 4), "controls shape mismatch"
     controls = jnp.asarray(controls)
     data = data.replace(
@@ -44,7 +46,9 @@ def attitude_control(data: SimData, controls: Array) -> SimData:
 
 def body_rate_control(data: SimData, controls: Array) -> SimData:
     """Body rate control function."""
-    assert data.controls.mode == Control.body_rate, f"control type {data.controls.mode} not enabled"
+    assert data.controls.mode == ControlMode.body_rate, (
+        f"control type {data.controls.mode} not enabled"
+    )
     assert controls.shape == (data.core.n_worlds, data.core.n_drones, 4), "controls shape mismatch"
     controls = jnp.asarray(controls)
     return data.replace(
@@ -56,7 +60,7 @@ def body_rate_control(data: SimData, controls: Array) -> SimData:
 
 def force_torque_control(data: SimData, controls: Array) -> SimData:
     """Force-torque control function."""
-    assert data.controls.mode == Control.force_torque, (
+    assert data.controls.mode == ControlMode.force_torque, (
         f"control type {data.controls.mode} not enabled"
     )
     assert controls.shape == (data.core.n_worlds, data.core.n_drones, 4), "controls shape mismatch"
@@ -74,7 +78,9 @@ def rotor_vel_control(data: SimData, controls: Array) -> SimData:
 
     Directly set the desired rotor velocities of the drone.
     """
-    assert data.controls.mode == Control.rotor_vel, f"control type {data.controls.mode} not enabled"
+    assert data.controls.mode == ControlMode.rotor_vel, (
+        f"control type {data.controls.mode} not enabled"
+    )
     assert controls.shape == (data.core.n_worlds, data.core.n_drones, 4), "controls shape mismatch"
     controls = jnp.asarray(controls)
     return data.replace(controls=data.controls.replace(rotor_vel=controls))
@@ -84,16 +90,16 @@ def controllable(data: SimData) -> Array:
     """Check which worlds can currently update their controllers."""
     controls = data.controls
     match data.controls.mode:
-        case Control.state:
+        case ControlMode.state:
             control_steps, control_freq = controls.state.steps, controls.state.freq
-        case Control.attitude:
+        case ControlMode.attitude:
             control_steps, control_freq = controls.attitude.steps, controls.attitude.freq
-        case Control.body_rate:
+        case ControlMode.body_rate:
             control_steps, control_freq = controls.body_rate.steps, controls.body_rate.freq
-        case Control.force_torque:
+        case ControlMode.force_torque:
             control_steps = controls.force_torque.steps
             control_freq = controls.force_torque.freq
-        case Control.rotor_vel:
+        case ControlMode.rotor_vel:
             return jnp.ones_like(data.core.steps, dtype=bool)
         case _:
             raise NotImplementedError(f"Control mode {data.controls.mode} not implemented")

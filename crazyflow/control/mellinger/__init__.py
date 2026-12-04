@@ -10,6 +10,8 @@ from crazyflow.control.mellinger.control import (
     MellingerStateData,
     attitude2force_torque,
     body_rate2force_torque,
+    build_control_data,
+    build_control_fns,
     control_attitude2force_torque,
     control_body_rate2force_torque,
     control_commit_attitude,
@@ -33,4 +35,6 @@ __all__ = [
     "control_body_rate2force_torque",
     "control_commit_attitude",
     "control_force_torque2rotor_vel",
+    "build_control_fns",
+    "build_control_data",
 ]

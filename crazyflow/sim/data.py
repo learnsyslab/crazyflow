@@ -8,13 +8,7 @@ import jax.numpy as jnp
 from flax.struct import dataclass, field
 from jax import Array, Device
 
-from crazyflow.control import Control
-from crazyflow.control.mellinger import (
-    MellingerAttitudeData,
-    MellingerBodyRateData,
-    MellingerForceTorqueData,
-    MellingerStateData,
-)
+from crazyflow.control import Controller, ControlMode, mellinger
 from crazyflow.dynamics import Dynamics
 from crazyflow.dynamics.first_principles import Params as FirstPrinciplesParams
 from crazyflow.dynamics.so_rpy import Params as SoRpyParams
@@ -106,7 +100,9 @@ class ControlData(typing.Protocol):
 
 @dataclass
 class SimControls:
-    mode: Control = field(pytree_node=False)
+    controller: Controller = field(pytree_node=False)
+    """Onboard controller of the simulation."""
+    mode: ControlMode = field(pytree_node=False)
     """Control mode of the simulation."""
     state: ControlData | None
     """State control data."""
@@ -123,7 +119,8 @@ class SimControls:
     def create(
         n_worlds: int,
         n_drones: int,
-        control: Control,
+        controller: Controller,
+        control_mode: ControlMode,
         drone: str,
         state_freq: int | None,
         attitude_freq: int | None,
@@ -132,77 +129,24 @@ class SimControls:
         device: Device,
     ) -> SimControls:
         """Create a default set of controls for the simulation."""
-        rotor_vel = jnp.zeros((n_worlds, n_drones, 4), device=device)
-        match control:
-            case Control.state:
-                state = MellingerStateData.create(n_worlds, n_drones, state_freq, drone, device)
-                attitude = MellingerAttitudeData.create(
-                    n_worlds, n_drones, attitude_freq, drone, device
-                )
-                force_torque = MellingerForceTorqueData.create(
-                    n_worlds, n_drones, force_torque_freq, drone, device
-                )
-                return SimControls(
-                    mode=control,
-                    state=state,
-                    attitude=attitude,
-                    body_rate=None,
-                    force_torque=force_torque,
-                    rotor_vel=rotor_vel,
-                )
-            case Control.attitude:
-                attitude = MellingerAttitudeData.create(
-                    n_worlds, n_drones, attitude_freq, drone, device
-                )
-                force_torque = MellingerForceTorqueData.create(
-                    n_worlds, n_drones, force_torque_freq, drone, device
-                )
-                return SimControls(
-                    mode=control,
-                    state=None,
-                    attitude=attitude,
-                    body_rate=None,
-                    force_torque=force_torque,
-                    rotor_vel=rotor_vel,
-                )
-            case Control.body_rate:
-                body_rate = MellingerBodyRateData.create(
-                    n_worlds, n_drones, body_rate_freq, drone, device
-                )
-                force_torque = MellingerForceTorqueData.create(
-                    n_worlds, n_drones, force_torque_freq, drone, device
-                )
-                return SimControls(
-                    mode=control,
-                    state=None,
-                    attitude=None,
-                    body_rate=body_rate,
-                    force_torque=force_torque,
-                    rotor_vel=rotor_vel,
-                )
-            case Control.force_torque:
-                force_torque = MellingerForceTorqueData.create(
-                    n_worlds, n_drones, force_torque_freq, drone, device
-                )
-                return SimControls(
-                    mode=control,
-                    state=None,
-                    attitude=None,
-                    body_rate=None,
-                    force_torque=force_torque,
-                    rotor_vel=rotor_vel,
-                )
-            case Control.rotor_vel:
-                return SimControls(
-                    mode=control,
-                    state=None,
-                    attitude=None,
-                    body_rate=None,
-                    force_torque=None,
-                    rotor_vel=rotor_vel,
+        match controller:
+            case Controller.mellinger:
+                data = mellinger.build_control_data(
+                    control_mode,
+                    n_worlds,
+                    n_drones,
+                    drone,
+                    state_freq,
+                    attitude_freq,
+                    body_rate_freq,
+                    force_torque_freq,
+                    device,
                 )
             case _:
-                raise ValueError(f"Control mode {control} not implemented")
+                raise NotImplementedError(f"Controller {controller} not implemented")
+        levels = {"state": None, "attitude": None, "body_rate": None, "force_torque": None} | data
+        rotor_vel = jnp.zeros((n_worlds, n_drones, 4), device=device)
+        return SimControls(controller=controller, mode=control_mode, rotor_vel=rotor_vel, **levels)
 
 
 class SimParams(typing.Protocol):

@@ -12,7 +12,7 @@ control for quadrotors", ICRA 2011.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Callable
 
 import array_api_extra as xpx
 import jax.numpy as jnp
@@ -20,8 +20,9 @@ from array_api_compat import array_namespace
 from flax.struct import dataclass, field
 from scipy.spatial.transform import Rotation as R
 
-from crazyflow.control.core import controllable, load_fn_params
+from crazyflow.control.core import ControlMode, controllable, load_fn_params
 from crazyflow.control.transform import force2pwm, motor_force2rotor_vel, pwm2force
+from crazyflow.dynamics.core import Dynamics
 from crazyflow.utils import CORE_NDIM_KEY, leaf_replace
 
 if TYPE_CHECKING:
@@ -723,14 +724,6 @@ def control_body_rate2force_torque(data: SimData) -> SimData:
     )
 
 
-def control_commit_attitude(data: SimData) -> SimData:
-    """Commit the staged attitude command to the controller setpoint."""
-    attitude_ctrl: MellingerAttitudeData = data.controls.attitude
-    mask = controllable(data.core.steps, data.core.freq, attitude_ctrl.steps, attitude_ctrl.freq)
-    attitude_ctrl = leaf_replace(attitude_ctrl, mask, cmd=attitude_ctrl.staged_cmd)
-    return data.replace(controls=data.controls.replace(attitude=attitude_ctrl))
-
-
 def control_force_torque2rotor_vel(data: SimData) -> SimData:
     """Compute the updated controls for the thrust controller."""
     ft_ctrl: MellingerForceTorqueData = data.controls.force_torque
@@ -742,3 +735,77 @@ def control_force_torque2rotor_vel(data: SimData) -> SimData:
     )
     ft_ctrl = leaf_replace(ft_ctrl, mask, steps=data.core.steps)
     return data.replace(controls=data.controls.replace(rotor_vel=rotor_vel, force_torque=ft_ctrl))
+
+
+def control_commit_attitude(data: SimData) -> SimData:
+    """Commit the staged attitude command to the controller setpoint."""
+    attitude_ctrl: MellingerAttitudeData = data.controls.attitude
+    mask = controllable(data.core.steps, data.core.freq, attitude_ctrl.steps, attitude_ctrl.freq)
+    attitude_ctrl = leaf_replace(attitude_ctrl, mask, cmd=attitude_ctrl.staged_cmd)
+    return data.replace(controls=data.controls.replace(attitude=attitude_ctrl))
+
+
+def build_control_fns(
+    control_mode: ControlMode, dynamics: Dynamics
+) -> tuple[tuple[str, Callable[[SimData], SimData]], ...]:
+    """Select the named Mellinger control stages for a control mode and dynamics.
+
+    Returns:
+        The ``(name, fn)`` pairs that the simulation pipeline calls in succession.
+    """
+    state = ("state_controller", control_state2attitude)
+    attitude = ("attitude_controller", control_attitude2force_torque)
+    body_rate = ("body_rate_controller", control_body_rate2force_torque)
+    force_torque = ("force_torque_controller", control_force_torque2rotor_vel)
+    commit_attitude = ("commit_attitude", control_commit_attitude)
+    # The first principles dynamics take rotor velocities, so the cascade runs down to the rotors.
+    # The so_rpy family takes the attitude command directly, so the cascade stops at the attitude.
+    first_principles = dynamics == Dynamics.first_principles
+    match control_mode:
+        case ControlMode.state:
+            return (state, attitude, force_torque) if first_principles else (state, attitude)
+        case ControlMode.attitude:
+            return (attitude, force_torque) if first_principles else (commit_attitude,)
+        case ControlMode.body_rate:
+            return (body_rate, force_torque)
+        case ControlMode.force_torque:
+            return (force_torque,)
+        case ControlMode.rotor_vel:
+            return ()
+        case _:
+            raise NotImplementedError(f"Control mode {control_mode} not implemented for Mellinger")
+
+
+def build_control_data(
+    control_mode: ControlMode,
+    n_worlds: int,
+    n_drones: int,
+    drone: str,
+    state_freq: int,
+    attitude_freq: int,
+    body_rate_freq: int,
+    force_torque_freq: int,
+    device: Device,
+) -> dict[str, Any]:
+    """Create the Mellinger control data that a control mode needs.
+
+    Returns:
+        The control data keyed by its field in [SimControls][crazyflow.sim.data.SimControls]. Fields
+        that are not returned stay empty.
+    """
+    data = {}
+    if control_mode == ControlMode.state:
+        data["state"] = MellingerStateData.create(n_worlds, n_drones, state_freq, drone, device)
+    if control_mode in (ControlMode.state, ControlMode.attitude):
+        data["attitude"] = MellingerAttitudeData.create(
+            n_worlds, n_drones, attitude_freq, drone, device
+        )
+    if control_mode == ControlMode.body_rate:
+        data["body_rate"] = MellingerBodyRateData.create(
+            n_worlds, n_drones, body_rate_freq, drone, device
+        )
+    if control_mode != ControlMode.rotor_vel:
+        data["force_torque"] = MellingerForceTorqueData.create(
+            n_worlds, n_drones, force_torque_freq, drone, device
+        )
+    return data
