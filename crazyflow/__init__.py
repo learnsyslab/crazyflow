@@ -17,10 +17,10 @@ os.environ["SCIPY_ARRAY_API"] = "1"
 import scipy  # noqa: F401, ensure scipy uses array API features
 
 import crazyflow.envs  # noqa: F401, ensure gymnasium envs are registered
-from crazyflow.control import Control
+from crazyflow.control import Controller, ControlMode
 from crazyflow.drones import Drone
 from crazyflow.dynamics import Dynamics
 from crazyflow.sim import Sim
 
-__all__ = ["Sim", "Dynamics", "Control", "Drone"]
+__all__ = ["Sim", "Dynamics", "Controller", "ControlMode", "Drone"]
 __version__ = "0.4.0"

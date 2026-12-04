@@ -18,14 +18,7 @@ from jax.sharding import NamedSharding, PartitionSpec
 from scipy.spatial.transform import Rotation as R
 
 import crazyflow.sim.functional as F
-from crazyflow.control import Control
-from crazyflow.control.mellinger import (
-    control_attitude2force_torque,
-    control_body_rate2force_torque,
-    control_commit_attitude,
-    control_force_torque2rotor_vel,
-    control_state2attitude,
-)
+from crazyflow.control import Controller, ControlMode, mellinger
 from crazyflow.control.transform import motor_force2rotor_vel
 from crazyflow.drones import Drone
 from crazyflow.dynamics import Dynamics
@@ -85,7 +78,8 @@ class Sim:
         n_drones: int = 1,
         drone: Drone = Drone.cf21B_500,
         dynamics: Dynamics = Dynamics.default,
-        control: Control = Control.default,
+        controller: Controller = Controller.default,
+        control_mode: ControlMode = ControlMode.default,
         integrator: Integrator = Integrator.default,
         freq: int = 500,
         state_freq: int = 100,
@@ -105,7 +99,8 @@ class Sim:
             n_drones: Number of drones per world.
             drone: Name of the drone.
             dynamics: Dynamics used to advance the drone state.
-            control: Control interface exposed to the user.
+            controller: Onboard controller that tracks the commands.
+            control_mode: Command interface exposed to the user, e.g. state or attitude commands.
             integrator: Integration scheme for the dynamics.
             freq: Dynamics step frequency in Hz.
             state_freq: Frequency in Hz at which the state controller runs.
@@ -121,14 +116,16 @@ class Sim:
             mesh: Mesh to distribute the worlds over.
         """
         assert Dynamics(dynamics) in Dynamics, f"Dynamics mode {dynamics} not implemented"
-        assert Control(control) in Control, f"Control mode {control} not implemented"
-        if dynamics != Dynamics.first_principles:
-            if control in (Control.body_rate, Control.force_torque, Control.rotor_vel):
-                raise ConfigError(f"Control mode {control} requires first principles dynamics")
+        assert Controller(controller) in Controller, f"Controller {controller} not implemented"
+        assert ControlMode(control_mode) in ControlMode, f"Control mode {control_mode} unknown"
+        low_level_modes = (ControlMode.body_rate, ControlMode.force_torque, ControlMode.rotor_vel)
+        if dynamics != Dynamics.first_principles and control_mode in low_level_modes:
+            raise ConfigError(f"Control mode {control_mode} requires first principles dynamics")
         if freq > 10_000 and not jax.config.jax_enable_x64:
             raise ConfigError("High frequency simulations require double precision mode")
         self.dynamics = dynamics
-        self.control = control
+        self.controller = controller
+        self.control_mode = control_mode
         self.drone = drone
         self.integrator = integrator
         self.device = jax.devices(device)[0]
@@ -165,7 +162,7 @@ class Sim:
         # The ``select_xxx_fn`` methods return functions, not the results of calling those
         # functions. They act as factories that produce building blocks for the construction of our
         # simulation pipeline.
-        for name, fn in build_control_fns(self.control, self.dynamics):
+        for name, fn in build_control_fns(self.controller, self.control_mode, self.dynamics):
             append_fn(self.step_pipeline, fn, name=name)
         # Keep the rotor command (RPM or thrust, see ``rotor_vel_limits``) within the motor limits
         lower, upper = rotor_vel_limits(self.dynamics, self.drone)
@@ -570,7 +567,8 @@ class Sim:
             controls=SimControls.create(
                 N,
                 D,
-                self.control,
+                self.controller,
+                self.control_mode,
                 self.drone,
                 state_freq,
                 attitude_freq,
@@ -593,17 +591,17 @@ class Sim:
 
     @property
     def control_freq(self) -> int:
-        if self.control == Control.state:
+        if self.control_mode == ControlMode.state:
             return self.data.controls.state.freq
-        if self.control == Control.attitude:
+        if self.control_mode == ControlMode.attitude:
             return self.data.controls.attitude.freq
-        if self.control == Control.body_rate:
+        if self.control_mode == ControlMode.body_rate:
             return self.data.controls.body_rate.freq
-        if self.control == Control.force_torque:
+        if self.control_mode == ControlMode.force_torque:
             return self.data.controls.force_torque.freq
-        if self.control == Control.rotor_vel:
+        if self.control_mode == ControlMode.rotor_vel:
             return self.freq  # Rotor velocity commands are applied at every simulation step
-        raise NotImplementedError(f"Control mode {self.control} not implemented")
+        raise NotImplementedError(f"Control mode {self.control_mode} not implemented")
 
     @property
     def controllable(self) -> Array:
@@ -699,41 +697,22 @@ class Sim:
 
 
 def build_control_fns(
-    control: Control, dynamics: Dynamics
+    controller: Controller, control_mode: ControlMode, dynamics: Dynamics
 ) -> tuple[tuple[str, Callable[[SimData], SimData]], ...]:
-    """Select the named control stages for the given control mode.
+    """Select the named control stages of a controller for the given control mode.
+
+    Each controller builds its own stages, since controllers differ in the control modes and
+    dynamics they support and in how they get from the command to the rotors.
 
     Note:
         Returns ``(name, fn)`` pairs, called in succession in the simulation pipeline. The names are
         the stable pipeline stage identifiers used to insert, replace, or remove stages.
     """
-    state = ("state_controller", control_state2attitude)
-    attitude = ("attitude_controller", control_attitude2force_torque)
-    body_rate = ("body_rate_controller", control_body_rate2force_torque)
-    force_torque = ("force_torque_controller", control_force_torque2rotor_vel)
-    commit_attitude = ("commit_attitude", control_commit_attitude)
-    match control:
-        case Control.state:
-            stages = (state, attitude)
-            if dynamics == Dynamics.first_principles:
-                stages = stages + (force_torque,)
-        case Control.attitude:
-            if dynamics == Dynamics.first_principles:
-                stages = (attitude, force_torque)
-            elif dynamics in (Dynamics.so_rpy, Dynamics.so_rpy_rotor, Dynamics.so_rpy_rotor_drag):
-                stages = (commit_attitude,)
-            else:
-                raise NotImplementedError(f"Control mode {control} not implemented for {dynamics}")
-        case Control.body_rate:
-            stages = (body_rate, force_torque)
-        case Control.force_torque:
-            stages = (force_torque,)
-        case Control.rotor_vel:
-            stages = ()
+    match controller:
+        case Controller.mellinger:
+            return mellinger.build_control_fns(control_mode, dynamics)
         case _:
-            raise NotImplementedError(f"Control mode {control} not implemented")
-
-    return stages
+            raise NotImplementedError(f"Controller {controller} not implemented")
 
 
 def select_dynamics_fn(dynamics: Dynamics) -> Callable[[SimData], SimStateDeriv]:

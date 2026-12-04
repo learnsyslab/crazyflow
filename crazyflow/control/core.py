@@ -23,8 +23,20 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 
-class Control(StrEnum):
-    """Control type of the simulated onboard controller."""
+class Controller(StrEnum):
+    """Onboard controller run by the simulation.
+
+    Each controller is a package ``crazyflow/control/<controller>/`` with its parameters in a
+    ``params.toml``.
+    """
+
+    mellinger = "mellinger"
+    """Mellinger controller as implemented in the Crazyflie firmware."""
+    default = mellinger
+
+
+class ControlMode(StrEnum):
+    """Command interface of the simulated onboard controller, i.e. what the user commands."""
 
     state = "state"
     """State control takes [x, y, z, vx, vy, vz, ax, ay, az, qx, qy, qz, qw, wx, wy, wz].
@@ -96,7 +108,7 @@ def parametrize(
 
 
 def load_params(
-    controller: str, drone: Drone, xp: ModuleType | None = None, device: str | None = None
+    controller: Controller, drone: Drone, xp: ModuleType | None = None, device: str | None = None
 ) -> dict[str, dict[str, Array]]:
     """Load all parameters of a drone for a controller.
 
@@ -104,7 +116,7 @@ def load_params(
     section shared by all functions of the controller, and one section per controller function.
 
     Args:
-        controller: Name of the controller package, e.g. ``"mellinger"``.
+        controller: The controller, e.g. ``Controller.mellinger``.
         drone: The drone configuration, e.g. ``Drone.cf2x_L250``.
         xp: The array API module to use. If not provided, numpy is used.
         device: The device to use. If None, the device is inferred from the xp module.
