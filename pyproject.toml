@@ -38,6 +38,7 @@ requires-python = ">=3.12"
 [project.optional-dependencies]
 gpu = ["jax[cuda12]"]
 benchmark = ["fire", "matplotlib", "pandas", "pyinstrument"]
+rgbd = ["warp-lang>=1.18.0"]
 splats = ["splax[viewer]>=0.2.4"]
 
 [project.urls]
@@ -164,7 +165,7 @@ pip = "*"
 ruff = "*"
 
 [tool.pixi.pypi-dependencies]
-crazyflow = { path = "./", editable = true }
+crazyflow = { path = "./", editable = true, extras = ["rgbd"] }
 
 # splax requires CUDA jax, which has no osx-arm64 wheels, so splats are linux-only by default
 [tool.pixi.target.linux-64.pypi-dependencies]
