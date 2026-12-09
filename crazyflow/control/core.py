@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import tomllib
-from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, ParamSpec, TypeVar
 
 import jax
+import jax.numpy as jnp
+from flax.struct import dataclass, field
 from jax import Array
 
-from crazyflow.utils import filter_to_signature, to_xp
+from crazyflow.utils import CORE_NDIM_KEY, filter_to_signature, to_xp
 from crazyflow.utils import parametrize as _parametrize
 
 if TYPE_CHECKING:
+    from enum import StrEnum
     from types import ModuleType
+
+    from jax import Device
 
     from crazyflow._typing import Array  # To be changed to array_api_typing later
     from crazyflow.drones import Drone
@@ -23,56 +27,26 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 
-class Controller(StrEnum):
-    """Onboard controller run by the simulation.
-
-    Each controller is a package ``crazyflow/control/<controller>/`` with its parameters in a
-    ``params.toml``.
-    """
-
-    mellinger = "mellinger"
-    """Mellinger controller as implemented in the Crazyflie firmware."""
-    default = mellinger
+class ControlData:
+    """Base class of the data a controller keeps in the simulation, e.g. its integral errors."""
 
 
-class ControlMode(StrEnum):
-    """Command interface of the simulated onboard controller, i.e. what the user commands."""
+@dataclass
+class Command:
+    """Command of a control loop, which the loop reads at its ticks."""
 
-    state = "state"
-    """State control takes [x, y, z, vx, vy, vz, ax, ay, az, qx, qy, qz, qw, wx, wy, wz].
+    cmd: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, D)
+    """Latest command, read by the loop at its next tick."""
+    steps: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, 1)
+    """Simulation step of the last tick of the loop, -1 before the first tick."""
+    freq: int = field(pytree_node=False)
+    """Rate of the loop in Hz."""
 
-    Note:
-        Recommended frequency is >=20 Hz.
-
-    Warning:
-        Only the yaw of the attitude quaternion is used, as in the firmware. The so_rpy family
-        ignores the body rate setpoint.
-    """
-    attitude = "attitude"
-    """Attitude control takes [roll, pitch, yaw, collective thrust].
-
-    Note:
-        Recommended frequency is >=100 Hz.
-    """
-    body_rate = "body_rate"
-    """Body rate control takes [wx, wy, wz, collective thrust].
-
-    Note:
-        Recommended frequency is >=200 Hz.
-    """
-    force_torque = "force_torque"
-    """Force and torque control takes [fc, tx, ty, tz].
-
-    Note:
-        Recommended frequency is >=500 Hz.
-    """
-    rotor_vel = "rotor_vel"
-    """Rotor velocity control takes [w1, w2, w3, w4] in RPMs.
-
-    Note:
-        Recommended frequency is >=500 Hz.
-    """
-    default = attitude
+    @staticmethod
+    def create(cmd: Array, freq: int, device: Device | None) -> Command:
+        """Create the command of a loop that has not ticked yet."""
+        steps = -jnp.ones((cmd.shape[0], 1), dtype=jnp.int32, device=device)
+        return Command(cmd=cmd, steps=steps, freq=freq)
 
 
 def parametrize(
@@ -108,7 +82,10 @@ def parametrize(
 
 
 def load_params(
-    controller: Controller, drone: Drone, xp: ModuleType | None = None, device: str | None = None
+    controller: type[StrEnum] | str,
+    drone: Drone,
+    xp: ModuleType | None = None,
+    device: str | None = None,
 ) -> dict[str, dict[str, Array]]:
     """Load all parameters of a drone for a controller.
 
@@ -116,7 +93,7 @@ def load_params(
     section shared by all functions of the controller, and one section per controller function.
 
     Args:
-        controller: The controller, e.g. ``Controller.mellinger``.
+        controller: The controller, e.g. ``Mellinger`` or ``"mellinger"``.
         drone: The drone configuration, e.g. ``Drone.cf2x_L250``.
         xp: The array API module to use. If not provided, numpy is used.
         device: The device to use. If None, the device is inferred from the xp module.
@@ -124,6 +101,8 @@ def load_params(
     Raises:
         KeyError: If ``controller`` has no ``params.toml`` or ``drone`` has no section in it.
     """
+    if not isinstance(controller, str):  # Package of the controller, as in load_fn_params
+        controller = controller.__module__.split(".")[-2]
     params_path = Path(__file__).parent / f"{controller}/params.toml"
     if not params_path.exists():
         raise KeyError(f"Controller `{controller}` not found")

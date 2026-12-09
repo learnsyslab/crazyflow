@@ -10,19 +10,33 @@ We reimplement the onboard controller for two reasons:
 - We need to implement it with JAX to enable efficient, batched computations.
 """
 
-from typing import Callable
+from typing import get_args
 
 __all__ = []
 
-from crazyflow.control.core import Controller, ControlMode, load_fn_params, load_params, parametrize
-from crazyflow.control.mellinger import attitude2force_torque as mellinger_attitude2force_torque
-from crazyflow.control.mellinger import body_rate2force_torque as mellinger_body_rate2force_torque
-from crazyflow.control.mellinger import state2attitude as mellinger_state2attitude
+from crazyflow.control.core import load_fn_params, load_params, parametrize
+from crazyflow.control.direct import Direct
+from crazyflow.control.mellinger import Mellinger
 
-available_controller: dict[str, Callable] = {
-    "mellinger_state2attitude": mellinger_state2attitude,
-    "mellinger_attitude2force_torque": mellinger_attitude2force_torque,
-    "mellinger_body_rate2force_torque": mellinger_body_rate2force_torque,
+
+class Controller:
+    """All controllers and their control interfaces, e.g. ``Controller.Mellinger.attitude``.
+
+    Each controller is a ``StrEnum`` of its control interfaces. Values are
+    ``"<controller>.<mode>"``, so interfaces of different controllers never compare equal.
+    ``Controller.Type`` is the type of any control interface.
+    """
+
+    Mellinger = Mellinger
+    Direct = Direct
+    default = Mellinger.attitude
+    type Type = Mellinger | Direct  # Just needed for proper type hints
+
+
+available_controllers: dict[str, Controller.Type] = {
+    mode.value: mode for cls in get_args(Controller.Type.__value__) for mode in cls
 }
+"""All control interfaces of all controllers by value, e.g. ``"mellinger.attitude"``."""
 
-__all__ = ["Controller", "ControlMode", "load_params", "load_fn_params", "parametrize"]
+
+__all__ = ["Controller", "available_controllers", "load_params", "load_fn_params", "parametrize"]
