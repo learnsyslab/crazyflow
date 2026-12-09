@@ -12,7 +12,8 @@ control for quadrotors", ICRA 2011.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from enum import StrEnum
+from typing import TYPE_CHECKING, Callable
 
 import array_api_extra as xpx
 import jax.numpy as jnp
@@ -20,8 +21,10 @@ from array_api_compat import array_namespace
 from flax.struct import dataclass, field
 from scipy.spatial.transform import Rotation as R
 
-from crazyflow.control.core import controllable, load_fn_params
+from crazyflow.control.core import Command, ControlData, controllable, load_fn_params
 from crazyflow.control.transform import force2pwm, motor_force2rotor_vel, pwm2force
+from crazyflow.dynamics.core import Dynamics
+from crazyflow.exception import ConfigError
 from crazyflow.utils import CORE_NDIM_KEY, leaf_replace
 
 if TYPE_CHECKING:
@@ -29,6 +32,50 @@ if TYPE_CHECKING:
 
     from crazyflow._typing import Array  # To be changed to array_api_typing later
     from crazyflow.sim.data import SimData
+
+
+class Mellinger(StrEnum):
+    """Control interfaces of the Mellinger controller."""
+
+    state = "mellinger.state"
+    """State control takes [x, y, z, vx, vy, vz, ax, ay, az, qx, qy, qz, qw, wx, wy, wz].
+
+    Note:
+        Recommended frequency is >=20 Hz.
+
+    Warning:
+        Only the yaw of the attitude quaternion is used, as in the firmware. The so_rpy family
+        ignores the body rate setpoint.
+    """
+    attitude = "mellinger.attitude"
+    """Attitude control takes [roll, pitch, yaw, collective thrust].
+
+    Note:
+        Recommended frequency is >=100 Hz.
+    """
+    body_rate = "mellinger.body_rate"
+    """Body rate control takes [wx, wy, wz, collective thrust].
+
+    Note:
+        Recommended frequency is >=200 Hz.
+    """
+    force_torque = "mellinger.force_torque"
+    """Force and torque control takes [fc, tx, ty, tz].
+
+    Note:
+        Recommended frequency is >=500 Hz.
+    """
+    default = attitude
+
+
+STATE_FREQ = 100
+"""Rate of the state loop in Hz, as in the crazyflie firmware."""
+ATTITUDE_FREQ = 500
+"""Rate of the attitude loop in Hz, as in the crazyflie firmware."""
+BODY_RATE_FREQ = 500
+"""Rate of the body rate loop in Hz, as in the crazyflie firmware."""
+FORCE_TORQUE_FREQ = 500
+"""Rate of the force and torque loop in Hz, as in the crazyflie firmware."""
 
 
 def state2attitude(
@@ -485,57 +532,32 @@ def force_torque2rotor_vel(
 
 @dataclass
 class MellingerStateData:
-    cmd: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 16)
-    """Full state control command for the drone.
-
-    A command consists of [x, y, z, vx, vy, vz, ax, ay, az, qx, qy, qz, qw, wx, wy, wz].
-    """
-    staged_cmd: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 16)
-    """Staging buffer to store the most recent command until the next controller tick."""
-    steps: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, 1)
-    """Last simulation steps that the state control command was applied."""
-    freq: int = field(pytree_node=False)
-    """Frequency of the state control command."""
     pos_err_i: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 3)
-    """Integral errors of the state control command."""
+    """Integral errors of the state controller."""
     # Parameters for the state controller
     params: dict[str, Array]
 
     @staticmethod
-    def create(
-        n_worlds: int, n_drones: int, freq: int, drone: str, device: Device
-    ) -> MellingerStateData:
+    def create(n_worlds: int, n_drones: int, drone: str, device: Device) -> MellingerStateData:
         """Create a default set of state data for the simulation."""
-        zeros_3d = jnp.zeros((n_worlds, n_drones, 3), device=device)
-        cmd = jnp.zeros((n_worlds, n_drones, 16), device=device).at[..., 12].set(1.0)
-        steps = -jnp.ones((n_worlds, 1), dtype=jnp.int32, device=device)
         params = load_fn_params(state2attitude, drone, xp=jnp, device=device)
-        return MellingerStateData(
-            cmd=cmd,
-            staged_cmd=cmd.copy(),
-            steps=steps,
-            freq=freq,
-            pos_err_i=zeros_3d.copy(),
-            params=params,
-        )
+        pos_err_i = jnp.zeros((n_worlds, n_drones, 3), device=device)
+        return MellingerStateData(pos_err_i=pos_err_i, params=params)
 
 
 @dataclass
 class MellingerAttitudeData:
-    cmd: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 4)
-    """Attitude control setpoint consisting of [roll, pitch, yaw, collective thrust]."""
-    staged_cmd: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 4)
-    """Staging buffer to store the most recent command until the next controller tick."""
+    cmd: Command | None
+    """Command [roll, pitch, yaw, collective thrust] from the state controller.
+
+    None if the attitude is commanded.
+    """
     ang_vel_des: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 3)
     """Body rate setpoint [wx, wy, wz] of the attitude controller."""
-    staged_ang_vel_des: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 3)
-    """Staging buffer to store the most recent body rate setpoint until the next controller tick."""
-    steps: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, 1)
-    """Last simulation steps that the attitude control command was applied."""
-    freq: int = field(pytree_node=False)
-    """Frequency of the attitude control command."""
+    prev_ang_vel_des: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 3)
+    """Value of ``ang_vel_des`` at the last tick of the attitude controller."""
     rot_err_i: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 3)
-    """Integral errors of the attitude control command."""
+    """Integral errors of the attitude controller."""
     prev_ang_vel: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 3)
     """Previous angular velocity of the drone."""
     # Parameters for the attitude controller
@@ -543,20 +565,15 @@ class MellingerAttitudeData:
 
     @staticmethod
     def create(
-        n_worlds: int, n_drones: int, freq: int, drone: str, device: Device
+        n_worlds: int, n_drones: int, cmd: Command | None, drone: str, device: Device
     ) -> MellingerAttitudeData:
         """Create a default set of attitude data for the simulation."""
         zeros_3d = jnp.zeros((n_worlds, n_drones, 3), device=device)
-        zeros_4d = jnp.zeros((n_worlds, n_drones, 4), device=device)
-        steps = -jnp.ones((n_worlds, 1), dtype=jnp.int32, device=device)
         params = load_fn_params(attitude2force_torque, drone, xp=jnp, device=device)
         return MellingerAttitudeData(
-            cmd=zeros_4d.copy(),
-            staged_cmd=zeros_4d.copy(),
+            cmd=cmd,
             ang_vel_des=zeros_3d.copy(),
-            staged_ang_vel_des=zeros_3d.copy(),
-            steps=steps,
-            freq=freq,
+            prev_ang_vel_des=zeros_3d.copy(),
             rot_err_i=zeros_3d.copy(),
             prev_ang_vel=zeros_3d.copy(),
             params=params,
@@ -565,180 +582,266 @@ class MellingerAttitudeData:
 
 @dataclass
 class MellingerBodyRateData:
-    cmd: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 4)
-    """Body rate control command for the drone.
-
-    A command consists of [wx, wy, wz, collective thrust].
-    """
-    staged_cmd: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 4)
-    """Staging buffer to store the most recent command until the next controller tick."""
-    steps: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, 1)
-    """Last simulation steps that the body rate control command was applied."""
-    freq: int = field(pytree_node=False)
-    """Frequency of the body rate control command."""
     rot_err_i: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 3)
-    """Integral errors of the body rate control command."""
+    """Integral errors of the body rate controller."""
     prev_ang_vel: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 3)
     """Previous angular velocity of the drone."""
+    prev_cmd: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 4)
+    """Command at the last tick of the body rate controller."""
     # Parameters for the body rate controller
     params: dict[str, Array]
 
     @staticmethod
-    def create(
-        n_worlds: int, n_drones: int, freq: int, drone: str, device: Device
-    ) -> MellingerBodyRateData:
+    def create(n_worlds: int, n_drones: int, drone: str, device: Device) -> MellingerBodyRateData:
         """Create a default set of body rate data for the simulation."""
         zeros_3d = jnp.zeros((n_worlds, n_drones, 3), device=device)
-        zeros_4d = jnp.zeros((n_worlds, n_drones, 4), device=device)
-        steps = -jnp.ones((n_worlds, 1), dtype=jnp.int32, device=device)
         params = load_fn_params(body_rate2force_torque, drone, xp=jnp, device=device)
         return MellingerBodyRateData(
-            cmd=zeros_4d.copy(),
-            staged_cmd=zeros_4d.copy(),
-            steps=steps,
-            freq=freq,
             rot_err_i=zeros_3d.copy(),
             prev_ang_vel=zeros_3d.copy(),
+            prev_cmd=jnp.zeros((n_worlds, n_drones, 4), device=device),
             params=params,
         )
 
 
 @dataclass
 class MellingerForceTorqueData:
-    cmd: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 4)
-    """Force-torque command for the drone.
+    cmd: Command | None
+    """Command [fz, tx, ty, tz] from the attitude or body rate controller.
 
-    A command consists of [fz, tx, ty, tz].
+    None if the force and torque are commanded.
     """
-    staged_cmd: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 4)
-    """Staging buffer to store the most recent command until the next controller tick."""
-    steps: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, 1)
-    """Last simulation steps that the force and torque control command was applied."""
-    freq: int = field(pytree_node=False)
-    """Frequency of the force and torque control command."""
     # Parameters for the force and torque controller
     params: dict[str, Array]
 
     @staticmethod
-    def create(
-        n_worlds: int, n_drones: int, freq: int, drone: str, device: Device
-    ) -> MellingerForceTorqueData:
-        zeros_4d = jnp.zeros((n_worlds, n_drones, 4), device=device)
-        steps = -jnp.ones((n_worlds, 1), dtype=jnp.int32, device=device)
+    def create(cmd: Command | None, drone: str, device: Device) -> MellingerForceTorqueData:
         params = load_fn_params(force_torque2rotor_vel, drone, xp=jnp, device=device)
-        return MellingerForceTorqueData(
-            cmd=zeros_4d.copy(), staged_cmd=zeros_4d.copy(), steps=steps, freq=freq, params=params
-        )
+        return MellingerForceTorqueData(cmd=cmd, params=params)
+
+
+@dataclass
+class MellingerData(ControlData):
+    """Data of the Mellinger control loops. Loops that do not run are None."""
+
+    state: MellingerStateData | None = None
+    attitude: MellingerAttitudeData | None = None
+    body_rate: MellingerBodyRateData | None = None
+    force_torque: MellingerForceTorqueData | None = None
 
 
 def control_state2attitude(data: SimData) -> SimData:
     """Compute the updated controls for the state controller."""
     states = data.states
-    state_ctrl: MellingerStateData = data.controls.state
-    assert state_ctrl is not None, "Using state controller without initialized data"
-    mask = controllable(data.core.steps, data.core.freq, state_ctrl.steps, state_ctrl.freq)
-    state_ctrl = leaf_replace(state_ctrl, mask, cmd=state_ctrl.staged_cmd)
+    controller_data: MellingerData = data.controls.controller_data
+    cmd = data.controls.controller_cmd
+    mask = controllable(data.core.steps, data.core.freq, cmd.steps, cmd.freq)
     rpyt, pos_err_i = state2attitude(
         states.pos,
         states.quat,
         states.vel,
-        state_ctrl.cmd,
-        pos_err_i=state_ctrl.pos_err_i,
-        ctrl_freq=state_ctrl.freq,
-        **state_ctrl.params,
+        cmd.cmd,
+        pos_err_i=controller_data.state.pos_err_i,
+        ctrl_freq=cmd.freq,
+        **controller_data.state.params,
     )
-    state_ctrl = leaf_replace(state_ctrl, mask, steps=data.core.steps, pos_err_i=pos_err_i)
-    attitude_ctrl = leaf_replace(
-        data.controls.attitude, mask, staged_cmd=rpyt, staged_ang_vel_des=state_ctrl.cmd[..., 13:16]
-    )
-    return data.replace(controls=data.controls.replace(state=state_ctrl, attitude=attitude_ctrl))
+    cmd = leaf_replace(cmd, mask, steps=data.core.steps)
+    state_ctrl = leaf_replace(controller_data.state, mask, pos_err_i=pos_err_i)
+    controller_data = controller_data.replace(state=state_ctrl)
+    controls = data.controls.replace(controller_cmd=cmd)
+    if controller_data.attitude is None:  # The so_rpy dynamics model the attitude controller
+        controls = leaf_replace(controls, mask, dynamics_cmd=rpyt)
+    else:
+        att_cmd = leaf_replace(controller_data.attitude.cmd, mask, cmd=rpyt)
+        attitude_ctrl = leaf_replace(
+            controller_data.attitude.replace(cmd=att_cmd), mask, ang_vel_des=cmd.cmd[..., 13:16]
+        )
+        controller_data = controller_data.replace(attitude=attitude_ctrl)
+    return data.replace(controls=controls.replace(controller_data=controller_data))
 
 
 def control_attitude2force_torque(data: SimData) -> SimData:
     """Compute the updated controls for the attitude controller."""
     states = data.states
-    attitude_ctrl: MellingerAttitudeData = data.controls.attitude
-    assert attitude_ctrl is not None, "Using attitude controller without initialized data"
-    mask = controllable(data.core.steps, data.core.freq, attitude_ctrl.steps, attitude_ctrl.freq)
-    prev_ang_vel_des = attitude_ctrl.ang_vel_des
-    attitude_ctrl = leaf_replace(
-        attitude_ctrl,
-        mask,
-        cmd=attitude_ctrl.staged_cmd,
-        ang_vel_des=attitude_ctrl.staged_ang_vel_des,
-    )
+    controller_data: MellingerData = data.controls.controller_data
+    attitude_ctrl = controller_data.attitude
+    commanded = data.controls.mode == Mellinger.attitude
+    cmd = data.controls.controller_cmd if commanded else attitude_ctrl.cmd
+    mask = controllable(data.core.steps, data.core.freq, cmd.steps, cmd.freq)
     force, torque, rot_err_i = _attitude2force_torque(
         states.quat,
         states.ang_vel,
-        attitude_ctrl.cmd[..., :3],
+        cmd.cmd[..., :3],
         attitude_ctrl.ang_vel_des,
-        attitude_ctrl.cmd[..., 3],
+        cmd.cmd[..., 3],
         attitude_ctrl.prev_ang_vel,
-        prev_ang_vel_des,
+        attitude_ctrl.prev_ang_vel_des,
         attitude_ctrl.rot_err_i,
-        attitude_ctrl.freq,
+        cmd.freq,
         **attitude_ctrl.params,
     )
+    cmd = leaf_replace(cmd, mask, steps=data.core.steps)
     attitude_ctrl = leaf_replace(
-        attitude_ctrl, mask, rot_err_i=rot_err_i, prev_ang_vel=states.ang_vel, steps=data.core.steps
+        attitude_ctrl,
+        mask,
+        rot_err_i=rot_err_i,
+        prev_ang_vel=states.ang_vel,
+        prev_ang_vel_des=attitude_ctrl.ang_vel_des,
     )
-    ft_ctrl = leaf_replace(
-        data.controls.force_torque, mask, staged_cmd=jnp.concat([force, torque], axis=-1)
+    ft_cmd = leaf_replace(
+        controller_data.force_torque.cmd, mask, cmd=jnp.concat([force, torque], axis=-1)
     )
-    return data.replace(
-        states=states, controls=data.controls.replace(attitude=attitude_ctrl, force_torque=ft_ctrl)
-    )
+    ft_ctrl = controller_data.force_torque.replace(cmd=ft_cmd)
+    controls = data.controls
+    if commanded:
+        controls = controls.replace(controller_cmd=cmd)
+    else:
+        attitude_ctrl = attitude_ctrl.replace(cmd=cmd)
+    controller_data = controller_data.replace(attitude=attitude_ctrl, force_torque=ft_ctrl)
+    return data.replace(controls=controls.replace(controller_data=controller_data))
 
 
 def control_body_rate2force_torque(data: SimData) -> SimData:
     """Compute the updated controls for the body rate controller."""
     states = data.states
-    body_rate_ctrl: MellingerBodyRateData = data.controls.body_rate
-    assert body_rate_ctrl is not None, "Using body rate controller without initialized data"
-    mask = controllable(data.core.steps, data.core.freq, body_rate_ctrl.steps, body_rate_ctrl.freq)
-    prev_cmd = body_rate_ctrl.cmd
-    body_rate_ctrl = leaf_replace(body_rate_ctrl, mask, cmd=body_rate_ctrl.staged_cmd)
+    controller_data: MellingerData = data.controls.controller_data
+    cmd = data.controls.controller_cmd
+    mask = controllable(data.core.steps, data.core.freq, cmd.steps, cmd.freq)
     force, torque, rot_err_i = body_rate2force_torque(
         states.quat,
         states.ang_vel,
-        body_rate_ctrl.cmd,
-        prev_ang_vel=body_rate_ctrl.prev_ang_vel,
-        prev_cmd=prev_cmd,
-        rot_err_i=body_rate_ctrl.rot_err_i,
-        ctrl_freq=body_rate_ctrl.freq,
-        **body_rate_ctrl.params,
+        cmd.cmd,
+        prev_ang_vel=controller_data.body_rate.prev_ang_vel,
+        prev_cmd=controller_data.body_rate.prev_cmd,
+        rot_err_i=controller_data.body_rate.rot_err_i,
+        ctrl_freq=cmd.freq,
+        **controller_data.body_rate.params,
     )
     body_rate_ctrl = leaf_replace(
-        body_rate_ctrl,
+        controller_data.body_rate,
         mask,
         rot_err_i=rot_err_i,
         prev_ang_vel=states.ang_vel,
-        steps=data.core.steps,
+        prev_cmd=cmd.cmd,
     )
-    ft_ctrl = leaf_replace(
-        data.controls.force_torque, mask, staged_cmd=jnp.concat([force, torque], axis=-1)
+    cmd = leaf_replace(cmd, mask, steps=data.core.steps)
+    ft_cmd = leaf_replace(
+        controller_data.force_torque.cmd, mask, cmd=jnp.concat([force, torque], axis=-1)
     )
+    ft_ctrl = controller_data.force_torque.replace(cmd=ft_cmd)
+    controller_data = controller_data.replace(body_rate=body_rate_ctrl, force_torque=ft_ctrl)
     return data.replace(
-        controls=data.controls.replace(body_rate=body_rate_ctrl, force_torque=ft_ctrl)
+        controls=data.controls.replace(controller_cmd=cmd, controller_data=controller_data)
     )
-
-
-def control_commit_attitude(data: SimData) -> SimData:
-    """Commit the staged attitude command to the controller setpoint."""
-    attitude_ctrl: MellingerAttitudeData = data.controls.attitude
-    mask = controllable(data.core.steps, data.core.freq, attitude_ctrl.steps, attitude_ctrl.freq)
-    attitude_ctrl = leaf_replace(attitude_ctrl, mask, cmd=attitude_ctrl.staged_cmd)
-    return data.replace(controls=data.controls.replace(attitude=attitude_ctrl))
 
 
 def control_force_torque2rotor_vel(data: SimData) -> SimData:
     """Compute the updated controls for the thrust controller."""
-    ft_ctrl: MellingerForceTorqueData = data.controls.force_torque
-    assert ft_ctrl is not None, "Using force torque controller without initialized data"
-    mask = controllable(data.core.steps, data.core.freq, ft_ctrl.steps, ft_ctrl.freq)
-    ft_ctrl = leaf_replace(ft_ctrl, mask, cmd=ft_ctrl.staged_cmd)
+    controller_data: MellingerData = data.controls.controller_data
+    commanded = data.controls.mode == Mellinger.force_torque
+    cmd = data.controls.controller_cmd if commanded else controller_data.force_torque.cmd
+    mask = controllable(data.core.steps, data.core.freq, cmd.steps, cmd.freq)
     rotor_vel = force_torque2rotor_vel(
-        ft_ctrl.cmd[..., [0]], ft_ctrl.cmd[..., 1:], **ft_ctrl.params
+        cmd.cmd[..., [0]], cmd.cmd[..., 1:], **controller_data.force_torque.params
     )
-    ft_ctrl = leaf_replace(ft_ctrl, mask, steps=data.core.steps)
-    return data.replace(controls=data.controls.replace(rotor_vel=rotor_vel, force_torque=ft_ctrl))
+    cmd = leaf_replace(cmd, mask, steps=data.core.steps)
+    controls = leaf_replace(data.controls, mask, dynamics_cmd=rotor_vel)
+    if commanded:
+        return data.replace(controls=controls.replace(controller_cmd=cmd))
+    controller_data = controller_data.replace(
+        force_torque=controller_data.force_torque.replace(cmd=cmd)
+    )
+    return data.replace(controls=controls.replace(controller_data=controller_data))
+
+
+def build_control_fns(
+    control: Mellinger, dynamics: Dynamics
+) -> tuple[tuple[str, Callable[[SimData], SimData]], ...]:
+    """Select the named Mellinger control stages for a control mode and dynamics.
+
+    Returns:
+        The ``(name, fn)`` pairs that the simulation pipeline calls in succession.
+
+    Raises:
+        ConfigError: If the control mode does not support the dynamics.
+    """
+    state = ("state_controller", control_state2attitude)
+    attitude = ("attitude_controller", control_attitude2force_torque)
+    body_rate = ("body_rate_controller", control_body_rate2force_torque)
+    force_torque = ("force_torque_controller", control_force_torque2rotor_vel)
+    # The first principles dynamics take rotor velocities, so the cascade runs down to the rotors.
+    # The so_rpy family models the attitude controller, so the state controller drives it directly.
+    first_principles = dynamics == Dynamics.first_principles
+    if control != Mellinger.state and not first_principles:
+        raise ConfigError(f"Control {control} requires first principles dynamics")
+    match control:
+        case Mellinger.state:
+            return (state, attitude, force_torque) if first_principles else (state,)
+        case Mellinger.attitude:
+            return (attitude, force_torque)
+        case Mellinger.body_rate:
+            return (body_rate, force_torque)
+        case Mellinger.force_torque:
+            return (force_torque,)
+        case _:
+            raise NotImplementedError(f"Control {control} not implemented for Mellinger")
+
+
+def build_control_data(
+    control: Mellinger,
+    dynamics: Dynamics,
+    n_worlds: int,
+    n_drones: int,
+    drone: str,
+    device: Device | None,
+) -> tuple[Command, MellingerData]:
+    """Create the command and the loop data of a Mellinger control mode.
+
+    Args:
+        control: Control mode.
+        dynamics: Dynamics of the simulation.
+        n_worlds: Number of worlds.
+        n_drones: Number of drones per world.
+        drone: Drone whose controller parameters to load.
+        device: Device to place the data on.
+
+    Returns:
+        The command of the commanded loop and the data of all loops of the cascade.
+    """
+    zeros_4d = jnp.zeros((n_worlds, n_drones, 4), device=device)
+    first_principles = dynamics == Dynamics.first_principles
+    force_torque = None
+    if first_principles:
+        ft_cmd = None
+        if control != Mellinger.force_torque:
+            ft_cmd = Command.create(zeros_4d.copy(), FORCE_TORQUE_FREQ, device)
+        force_torque = MellingerForceTorqueData.create(ft_cmd, drone, device)
+    match control:
+        case Mellinger.state:
+            cmd = jnp.zeros((n_worlds, n_drones, 16), device=device).at[..., 12].set(1.0)
+            freq = STATE_FREQ
+            attitude = None
+            if first_principles:
+                att_cmd = Command.create(zeros_4d.copy(), ATTITUDE_FREQ, device)
+                attitude = MellingerAttitudeData.create(n_worlds, n_drones, att_cmd, drone, device)
+            data = MellingerData(
+                state=MellingerStateData.create(n_worlds, n_drones, drone, device),
+                attitude=attitude,
+                force_torque=force_torque,
+            )
+        case Mellinger.attitude:
+            cmd, freq = zeros_4d.copy(), ATTITUDE_FREQ
+            data = MellingerData(
+                attitude=MellingerAttitudeData.create(n_worlds, n_drones, None, drone, device),
+                force_torque=force_torque,
+            )
+        case Mellinger.body_rate:
+            cmd, freq = zeros_4d.copy(), BODY_RATE_FREQ
+            data = MellingerData(
+                body_rate=MellingerBodyRateData.create(n_worlds, n_drones, drone, device),
+                force_torque=force_torque,
+            )
+        case Mellinger.force_torque:
+            cmd, freq = zeros_4d.copy(), FORCE_TORQUE_FREQ
+            data = MellingerData(force_torque=force_torque)
+    return Command.create(cmd, freq, device), data
