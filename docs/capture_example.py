@@ -32,8 +32,10 @@ CRF = "28"
 # The initial free camera of the interactive viewer
 CAM_CONFIG = {"lookat": [0.0, 0.0, 0.0], "distance": 2.0, "azimuth": 90.0, "elevation": -45.0}
 MAX_SVG_BYTES = 500_000
-# Colors of the dark docs theme. Videos cannot be transparent, so they get the page background
-DARK_BACKGROUND, DARK_FOREGROUND = "#1e2129", "#d5d7e2"
+# Colors of the dark docs theme. Videos cannot be transparent, so they get the page background.
+# Material defines both colors in its CSS as hsla expressions of a hue variable, so we cannot
+# directly read them from the CSS and have to hard-code them
+DARK_BACKGROUND, DARK_FOREGROUND = "#1e2129", "#bfc1c7"
 
 
 class Video:
