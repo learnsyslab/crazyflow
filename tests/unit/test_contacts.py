@@ -45,6 +45,21 @@ def test_contacts_between_drones(box_collision: bool):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("fused_mjx_model", [False, True])
+@pytest.mark.parametrize("box_collision", [False, True])
+def test_use_box_collision(box_collision: bool, fused_mjx_model: bool):
+    """Drones whose spheres overlap but whose boxes do not only touch with sphere collision."""
+    sim = Sim(n_drones=2, fused_mjx_model=fused_mjx_model, device="cpu")
+    use_box_collision(sim, box_collision)
+    sim.reset()
+    pos = jnp.array([[[0.0, 0.0, 1.0], [0.16, 0.0, 1.0]]])
+    sim.data = sim.data.replace(states=sim.data.states.replace(pos=pos))
+    sim.data = sim.data.replace(core=sim.data.core.replace(mjx_synced=False))
+    assert jnp.all(sim.contacts() != box_collision)
+    sim.close()
+
+
+@pytest.mark.unit
 def test_contacts_ignore():
     sim = Sim(n_worlds=2, n_drones=3)
     sim.reset()
