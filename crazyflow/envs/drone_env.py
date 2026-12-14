@@ -11,7 +11,7 @@ from gymnasium.vector.utils import batch_space
 from jax import Array
 from numpy.typing import NDArray
 
-from crazyflow.control import Control
+from crazyflow.control import ControlMode
 from crazyflow.drones import Drone
 from crazyflow.dynamics import Dynamics, load_params
 from crazyflow.sim import Sim
@@ -20,29 +20,29 @@ from crazyflow.sim.pipeline import append_fn
 from crazyflow.utils import leaf_replace
 
 
-def action_space(control_type: Control, dynamics: Dynamics, drone: Drone) -> spaces.Box:
+def action_space(control_mode: ControlMode, dynamics: Dynamics, drone: Drone) -> spaces.Box:
     """Select the appropriate action space for a given control type.
 
     Args:
-        control_type: The desired control mode.
+        control_mode: The desired control mode.
         dynamics: Dynamics of the environment.
         drone: Drone of the environment.
 
     Returns:
         The action space.
     """
-    match control_type:
-        case Control.attitude:
+    match control_mode:
+        case ControlMode.attitude:
             params = load_params(dynamics, drone)
             thrust_min, thrust_max = params["thrust_min"] * 4, params["thrust_max"] * 4
             return spaces.Box(
                 np.array([-np.pi / 2, -np.pi / 2, -np.pi / 2, thrust_min], dtype=np.float32),
                 np.array([np.pi / 2, np.pi / 2, np.pi / 2, thrust_max], dtype=np.float32),
             )
-        case Control.force_torque:
+        case ControlMode.force_torque:
             return spaces.Box(-1.0, 1.0, shape=(6,))
         case _:
-            raise ValueError(f"Invalid control type {control_type}")
+            raise ValueError(f"Invalid control mode {control_mode}")
 
 
 class DroneEnv(VectorEnv):
@@ -94,7 +94,7 @@ class DroneEnv(VectorEnv):
         if not self.sim.freq % self.freq == 0:
             # We can handle other cases, but it's not recommended
             warnings.warn("Simulation frequency should be a multiple of env frequency.")
-        if self.sim.control == Control.state:
+        if self.sim.control_mode == ControlMode.state:
             raise NotImplementedError("State control currently not supported")
 
         # Compile our domain randomization on reset into the sim pipeline
@@ -107,7 +107,9 @@ class DroneEnv(VectorEnv):
         self._marked_for_reset = jnp.zeros((self.sim.n_worlds), dtype=jnp.bool_, device=self.device)
 
         # Define action and observation spaces
-        self.single_action_space = action_space(self.sim.control, self.sim.dynamics, self.sim.drone)
+        self.single_action_space = action_space(
+            self.sim.control_mode, self.sim.dynamics, self.sim.drone
+        )
         self.action_space = batch_space(self.single_action_space, self.sim.n_worlds)
         self.single_observation_space = spaces.Dict(
             {
@@ -131,15 +133,15 @@ class DroneEnv(VectorEnv):
     def _apply_action(self, action: Array):
         low, high = self.action_space.low, self.action_space.high
         action = self._sanitize_action(action, low, high, self.sim.n_worlds, self.sim.device)
-        match self.sim.control:
-            case Control.state:
+        match self.sim.control_mode:
+            case ControlMode.state:
                 raise NotImplementedError("State control currently not supported")
-            case Control.attitude:
+            case ControlMode.attitude:
                 self.sim.attitude_control(action)
-            case Control.force_torque:
+            case ControlMode.force_torque:
                 self.sim.force_torque_control(action)
             case _:
-                raise ValueError(f"Invalid control type {self.sim.control}")
+                raise ValueError(f"Invalid control type {self.sim.control_mode}")
 
     @staticmethod
     @partial(jax.jit, static_argnames=["n_worlds", "device"])

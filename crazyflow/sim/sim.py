@@ -17,15 +17,10 @@ from jax import Array, Device
 from jax.sharding import NamedSharding, PartitionSpec
 from scipy.spatial.transform import Rotation as R
 
-import crazyflow.sim.functional as F
-from crazyflow.control import Control
-from crazyflow.control.mellinger import (
-    control_attitude2force_torque,
-    control_body_rate2force_torque,
-    control_commit_attitude,
-    control_force_torque2rotor_vel,
-    control_state2attitude,
-)
+from crazyflow.control import Controller, available_controllers, direct, mellinger
+from crazyflow.control.core import controllable as _controllable
+from crazyflow.control.direct import Direct
+from crazyflow.control.mellinger import Mellinger
 from crazyflow.control.transform import motor_force2rotor_vel
 from crazyflow.drones import Drone
 from crazyflow.dynamics import Dynamics
@@ -70,8 +65,8 @@ class Sim:
     """Crazyflow simulation.
 
     Used both through its object-oriented methods ([step][crazyflow.sim.Sim.step],
-    [reset][crazyflow.sim.Sim.reset], the ``*_control`` setters) and as the builder for the
-    functional API in [crazyflow.sim.functional][], which operates on the ``sim.data`` and pipelines
+    [reset][crazyflow.sim.Sim.reset], [command][crazyflow.sim.Sim.command]) and as the builder for
+    the pure functions in [crazyflow.sim.sim][], which operate on ``sim.data`` and the pipelines
     constructed here.
 
     The simulation is always batched. Every quantity in ``sim.data`` has a leading
@@ -85,13 +80,9 @@ class Sim:
         n_drones: int = 1,
         drone: Drone = Drone.cf21B_500,
         dynamics: Dynamics = Dynamics.default,
-        control: Control = Control.default,
+        controller: Controller.Type = Controller.default,
         integrator: Integrator = Integrator.default,
         freq: int = 500,
-        state_freq: int = 100,
-        attitude_freq: int = 500,
-        body_rate_freq: int = 500,
-        force_torque_freq: int = 500,
         device: str = "cpu",
         xml_path: Path | None = None,
         rng_key: int = 0,
@@ -105,13 +96,10 @@ class Sim:
             n_drones: Number of drones per world.
             drone: Name of the drone.
             dynamics: Dynamics used to advance the drone state.
-            control: Control interface exposed to the user.
+            controller: Onboard controller and the command interface it exposes, e.g.
+                ``Controller.Mellinger.attitude``.
             integrator: Integration scheme for the dynamics.
             freq: Dynamics step frequency in Hz.
-            state_freq: Frequency in Hz at which the state controller runs.
-            attitude_freq: Frequency in Hz at which the attitude controller runs.
-            body_rate_freq: Frequency in Hz at which the body rate controller runs.
-            force_torque_freq: Frequency in Hz at which the force/torque controller runs.
             device: Device to place the simulation data on (e.g. ``"cpu"`` or ``"gpu"``).
             xml_path: Path to a custom scene XML. Defaults to ``crazyflow/scene.xml``.
             rng_key: Seed for the JAX rng key.
@@ -121,14 +109,16 @@ class Sim:
             mesh: Mesh to distribute the worlds over.
         """
         assert Dynamics(dynamics) in Dynamics, f"Dynamics mode {dynamics} not implemented"
-        assert Control(control) in Control, f"Control mode {control} not implemented"
-        if dynamics != Dynamics.first_principles:
-            if control in (Control.body_rate, Control.force_torque, Control.rotor_vel):
-                raise ConfigError(f"Control mode {control} requires first principles dynamics")
+        if controller not in available_controllers:
+            raise ConfigError(
+                f"Unknown controller {controller!r}. Available: {list(available_controllers)}"
+            )
+        controller = available_controllers[controller]
+        control_fns = build_control_fns(controller, dynamics)
         if freq > 10_000 and not jax.config.jax_enable_x64:
             raise ConfigError("High frequency simulations require double precision mode")
         self.dynamics = dynamics
-        self.control = control
+        self.controller = controller
         self.drone = drone
         self.integrator = integrator
         self.device = jax.devices(device)[0]
@@ -148,11 +138,10 @@ class Sim:
         self._contacts = self.build_contact_fn()
         self.viewer: MujocoRenderer | None = None
 
-        freqs = (state_freq, attitude_freq, body_rate_freq, force_torque_freq)
         if mesh is None:
-            self.data = self.init_data(*freqs, rng_key)
+            self.data = self.init_data(rng_key)
         else:
-            self.data = build_sharded_data(partial(self.init_data, *freqs), rng_key, mesh)
+            self.data = build_sharded_data(self.init_data, rng_key, mesh)
         self.default_data: SimData = self.build_default_data()
 
         # Build the simulation pipeline and overwrite the default _step implementation with it
@@ -165,7 +154,7 @@ class Sim:
         # The ``select_xxx_fn`` methods return functions, not the results of calling those
         # functions. They act as factories that produce building blocks for the construction of our
         # simulation pipeline.
-        for name, fn in build_control_fns(self.control, self.dynamics):
+        for name, fn in control_fns:
             append_fn(self.step_pipeline, fn, name=name)
         # Keep the rotor command (RPM or thrust, see ``rotor_vel_limits``) within the motor limits
         lower, upper = rotor_vel_limits(self.dynamics, self.drone)
@@ -196,53 +185,15 @@ class Sim:
         assert n_steps > 0, "Number of steps must be positive"
         self.data = self._step(self.data, n_steps=n_steps)
 
-    def state_control(self, controls: Array):
-        """Set the desired state for all drones in all worlds.
+    def command(self, cmd: Array):
+        """Set the command of the control interface for all drones in all worlds.
 
         Args:
-            controls: Full state command in SI units with shape (n_worlds, n_drones, 16). The
-                entries are [x, y, z, vx, vy, vz, ax, ay, az, qx, qy, qz, qw, wx, wy, wz]. Only the
-                yaw of the quaternion is tracked.
+            cmd: Command with shape (n_worlds, n_drones, D). The control interface defines D and
+                the layout, e.g.
+                [Mellinger.attitude][crazyflow.control.mellinger.Mellinger.attitude].
         """
-        self.data = F.state_control(self.data, controls)
-
-    def attitude_control(self, controls: Array):
-        """Set the desired attitude and collective thrust for all drones in all worlds.
-
-        Args:
-            controls: Attitude command with shape (n_worlds, n_drones, 4). The entries are
-                [roll, pitch, yaw, thrust] with extrinsic xyz Euler angles in rad and the
-                collective thrust in N.
-        """
-        self.data = F.attitude_control(self.data, controls)
-
-    def body_rate_control(self, controls: Array):
-        """Set the desired body rates and collective thrust for all drones in all worlds.
-
-        Args:
-            controls: Body rate command with shape (n_worlds, n_drones, 4). The entries are
-                [wx, wy, wz, thrust] with the body frame angular velocity in rad/s and the
-                collective thrust in N.
-        """
-        self.data = F.body_rate_control(self.data, controls)
-
-    def force_torque_control(self, controls: Array):
-        """Set the desired collective thrust and torque for all drones in all worlds.
-
-        Args:
-            controls: Force-torque command with shape (n_worlds, n_drones, 4). The entries are
-                [thrust, tx, ty, tz] with the collective thrust in N and the body frame torque in
-                Nm.
-        """
-        self.data = F.force_torque_control(self.data, controls)
-
-    def rotor_vel_control(self, controls: Array):
-        """Set the desired rotor velocities for all drones in all worlds.
-
-        Args:
-            controls: Rotor velocity command in RPM with shape (n_worlds, n_drones, 4).
-        """
-        self.data = F.rotor_vel_control(self.data, controls)
+        self.data = command(self.data, cmd)
 
     @requires_mujoco_sync
     def render(
@@ -495,16 +446,11 @@ class Sim:
             The simulation data as a single PyTree that can be passed to the pure simulation
             functions for stepping and resetting.
         """
-        state_freq = 0 if (s := self.data.controls.state) is None else s.freq
-        attitude_freq = 0 if (a := self.data.controls.attitude) is None else a.freq
-        body_rate_freq = 0 if (br := self.data.controls.body_rate) is None else br.freq
-        force_torque_freq = 0 if (ft := self.data.controls.force_torque) is None else ft.freq
-        freqs = (state_freq, attitude_freq, body_rate_freq, force_torque_freq)
         rng_key = self.data.core.rng_key
         if self.mesh is None:
-            self.data = self.init_data(*freqs, rng_key)
+            self.data = self.init_data(rng_key)
         else:
-            self.data = build_sharded_data(partial(self.init_data, *freqs), rng_key, self.mesh)
+            self.data = build_sharded_data(self.init_data, rng_key, self.mesh)
         return self.data
 
     def shard(self, mesh: Mesh) -> SimData:
@@ -550,14 +496,7 @@ class Sim:
         self.mj_model, self.mj_data, self.mjx_model, self.mjx_data = self.build_mjx_model(self.spec)
         self._contacts = self.build_contact_fn()
 
-    def init_data(
-        self,
-        state_freq: int,
-        attitude_freq: int,
-        body_rate_freq: int,
-        force_torque_freq: int,
-        rng_key: Array,
-    ) -> SimData:
+    def init_data(self, rng_key: Array) -> SimData:
         """Initialize the simulation data."""
         device = self.device if self.mesh is None else None  # Sharded data is placed by the caller
         drone_name = "drone_fused" if self.fused_mjx_model else "drone"
@@ -567,17 +506,7 @@ class Sim:
         N, D = self.n_worlds, self.n_drones
         data = SimData(
             states=SimState.create(N, D, device),
-            controls=SimControls.create(
-                N,
-                D,
-                self.control,
-                self.drone,
-                state_freq,
-                attitude_freq,
-                body_rate_freq,
-                force_torque_freq,
-                device,
-            ),
+            controls=SimControls.create(N, D, self.controller, self.dynamics, self.drone, device),
             params=SimParams.create(self.dynamics, self.drone, device),
             core=SimCore.create(self.freq, N, D, drone_mocap_ids, rng_key, device),
         )
@@ -593,28 +522,17 @@ class Sim:
 
     @property
     def control_freq(self) -> int:
-        if self.control == Control.state:
-            return self.data.controls.state.freq
-        if self.control == Control.attitude:
-            return self.data.controls.attitude.freq
-        if self.control == Control.body_rate:
-            return self.data.controls.body_rate.freq
-        if self.control == Control.force_torque:
-            return self.data.controls.force_torque.freq
-        if self.control == Control.rotor_vel:
-            return self.freq  # Rotor velocity commands are applied at every simulation step
-        raise NotImplementedError(f"Control mode {self.control} not implemented")
+        return self.data.controls.controller_cmd.freq
 
     @property
     def controllable(self) -> Array:
         """Boolean array of shape (n_worlds,) that indicates which worlds are controllable.
 
         A world is controllable if the last control step was more than 1/control_freq seconds ago.
-        Desired controls get stashed in the staged control buffers and are applied in `step`
-        as soon as the controller frequency allows for an update. Successive control updates that
-        happen before the staged buffers are applied overwrite the desired values.
+        The controller reads the latest command at its ticks, so commands set in between overwrite
+        each other.
         """
-        return F.controllable(self.data)
+        return controllable(self.data)
 
     @requires_mujoco_sync
     def contacts(self) -> Array:
@@ -699,41 +617,22 @@ class Sim:
 
 
 def build_control_fns(
-    control: Control, dynamics: Dynamics
+    control: Controller.Type, dynamics: Dynamics
 ) -> tuple[tuple[str, Callable[[SimData], SimData]], ...]:
-    """Select the named control stages for the given control mode.
+    """Select the named control stages of a controller for the given control interface.
+
+    Each controller builds its own stages, since controllers differ in the control modes and
+    dynamics they support and in how they get from the command to the rotors.
 
     Note:
         Returns ``(name, fn)`` pairs, called in succession in the simulation pipeline. The names are
         the stable pipeline stage identifiers used to insert, replace, or remove stages.
     """
-    state = ("state_controller", control_state2attitude)
-    attitude = ("attitude_controller", control_attitude2force_torque)
-    body_rate = ("body_rate_controller", control_body_rate2force_torque)
-    force_torque = ("force_torque_controller", control_force_torque2rotor_vel)
-    commit_attitude = ("commit_attitude", control_commit_attitude)
-    match control:
-        case Control.state:
-            stages = (state, attitude)
-            if dynamics == Dynamics.first_principles:
-                stages = stages + (force_torque,)
-        case Control.attitude:
-            if dynamics == Dynamics.first_principles:
-                stages = (attitude, force_torque)
-            elif dynamics in (Dynamics.so_rpy, Dynamics.so_rpy_rotor, Dynamics.so_rpy_rotor_drag):
-                stages = (commit_attitude,)
-            else:
-                raise NotImplementedError(f"Control mode {control} not implemented for {dynamics}")
-        case Control.body_rate:
-            stages = (body_rate, force_torque)
-        case Control.force_torque:
-            stages = (force_torque,)
-        case Control.rotor_vel:
-            stages = ()
-        case _:
-            raise NotImplementedError(f"Control mode {control} not implemented")
-
-    return stages
+    if isinstance(control, Mellinger):
+        return mellinger.build_control_fns(control, dynamics)
+    if isinstance(control, Direct):
+        return direct.build_control_fns(control, dynamics)
+    raise NotImplementedError(f"Control {control} not implemented")
 
 
 def select_dynamics_fn(dynamics: Dynamics) -> Callable[[SimData], SimStateDeriv]:
@@ -777,6 +676,24 @@ def reset(data: SimData, default_data: SimData, mask: Array | None = None) -> Si
     if mask is None:
         return default_data.replace(core=default_data.core.replace(rng_key=data.core.rng_key))
     return pytree_replace(data, default_data, world_mask(data), mask)
+
+
+def command(data: SimData, cmd: Array) -> SimData:
+    """Set the command of the control interface of the simulation.
+
+    The controller reads the command at its next tick. Until then, the dynamics keep their input.
+    """
+    assert cmd.shape == data.controls.controller_cmd.cmd.shape, (
+        f"Expected command shape {data.controls.controller_cmd.cmd.shape}, got {cmd.shape}"
+    )
+    controller_cmd = data.controls.controller_cmd.replace(cmd=jnp.asarray(cmd))
+    return data.replace(controls=data.controls.replace(controller_cmd=controller_cmd))
+
+
+def controllable(data: SimData) -> Array:
+    """Check which worlds can currently update their controllers."""
+    command = data.controls.controller_cmd
+    return _controllable(data.core.steps, data.core.freq, command.steps, command.freq)
 
 
 def increment_steps(data: SimData) -> SimData:
@@ -845,11 +762,11 @@ def clip_rotor_vel_cmd(
 ) -> SimData:
     """Clip the rotor command (RPM for first principles, collective thrust otherwise)."""
     if dynamics == Dynamics.first_principles:
-        rotor_vel = jnp.clip(data.controls.rotor_vel, lower, upper)
-        return data.replace(controls=data.controls.replace(rotor_vel=rotor_vel))
-    attitude = data.controls.attitude
-    cmd = attitude.cmd.at[..., -1].set(jnp.clip(attitude.cmd[..., -1], lower, upper))
-    return data.replace(controls=data.controls.replace(attitude=attitude.replace(cmd=cmd)))
+        rotor_vel = jnp.clip(data.controls.dynamics_cmd, lower, upper)
+        return data.replace(controls=data.controls.replace(dynamics_cmd=rotor_vel))
+    cmd = data.controls.dynamics_cmd
+    cmd = cmd.at[..., -1].set(jnp.clip(cmd[..., -1], lower, upper))
+    return data.replace(controls=data.controls.replace(dynamics_cmd=cmd))
 
 
 @partial(jax.jit, static_argnames="device")
