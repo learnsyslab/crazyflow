@@ -871,14 +871,15 @@ def use_box_collision(sim: Sim, enable: bool = True):
         geometry, especially for larger swarms. It is recommended to only enable box collision
         geometry for small swarms or when high accuracy is required.
     """
-    for geom in sim.spec.geoms:
-        if geom.name.startswith("col_sphere"):
-            geom.contype = 1 * (not enable)
-            geom.conaffinity = 1 * (not enable)
-            geom.rgba[3] = 1 * (not enable)
-        if geom.name.startswith("col_box"):
-            geom.contype = 1 * enable
-            geom.conaffinity = 1 * enable
-            geom.rgba[3] = 1 * enable
+    suffix = "_fused" if sim.fused_mjx_model else ""
+    for i in range(sim.n_drones):
+        sphere = sim.spec.geom(f"{i}:col_sphere{suffix}")
+        sphere.contype = 1 * (not enable)
+        sphere.conaffinity = 1 * (not enable)
+        sphere.rgba[3] = 1 * (not enable)
+        box = sim.spec.geom(f"{i}:col_box{suffix}")
+        box.contype = 1 * enable
+        box.conaffinity = 1 * enable
+        box.rgba[3] = 1 * enable
 
     sim.build_mjx()
