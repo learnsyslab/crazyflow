@@ -3,14 +3,9 @@
 Results are saved to a CSV in benchmark/data named by time and commit.
 """
 
-import os
-
-# Preallocating the device leaves the autotuner no room to profile its kernels and thus caps the
-# feasible sizes, so we disable it. Must be set before jax is imported. TODO: Check if true
-os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
-
 import multiprocessing
 import subprocess
+import tempfile
 import time
 import timeit
 from collections.abc import Callable
@@ -49,11 +44,28 @@ def measure(name: str, n_worlds: int, n_drones: int, device: str, n_steps: int) 
     Returns:
         The construction time for __init__, else the mean time per call after one untimed call.
     """
-    tstart = time.perf_counter()
-    sim = Sim(n_worlds=n_worlds, n_drones=n_drones, device=device)
-    jax.block_until_ready(sim.data)
+    # Add collision geometry for rendering and contacts. Other benchmarks should not be affected
+    with tempfile.NamedTemporaryFile("w", suffix=".xml", dir=Path(__file__).parent) as f:
+        f.write("""
+<mujoco model="Blocks">
+    <!-- A 4x4 grid of blocks on top of the default scene -->
+    <include file="../crazyflow/scene.xml"/>
+
+    <worldbody>
+        <replicate count="4" offset="1 0 0">
+            <replicate count="4" offset="0 1 0">
+                <geom type="box" size="0.2 0.2 0.2" pos="-1.5 -1.5 0.2"/>
+            </replicate>
+        </replicate>
+    </worldbody>
+</mujoco>""")
+        f.flush()
+        tstart = time.perf_counter()
+        sim = Sim(n_worlds=n_worlds, n_drones=n_drones, device=device, xml_path=Path(f.name))
+        jax.block_until_ready(sim.data)
+        init_time = time.perf_counter() - tstart
     if name == "__init__":
-        return time.perf_counter() - tstart
+        return init_time
     cmd = jnp.zeros((n_worlds, n_drones, 4), device=jax.devices(device)[0]).at[..., 3].set(0.4)
     fn = {
         "step": partial(step, sim, cmd),
