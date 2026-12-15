@@ -53,6 +53,7 @@ else:
     * [sim.pipeline](crazyflow/sim/pipeline.md)
     * [sim.sensors](crazyflow/sim/sensors/index.md)
     * [sim.sensors.depth](crazyflow/sim/sensors/depth.md)
+    * [sim.sensors.rgbd](crazyflow/sim/sensors/rgbd.md)
     * [sim.sensors.splat](crazyflow/sim/sensors/splat.md)
     * [sim.sharding](crazyflow/sim/sharding.md)
     * [sim.sim](crazyflow/sim/sim.md)
