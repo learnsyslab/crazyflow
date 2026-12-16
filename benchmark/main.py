@@ -45,11 +45,12 @@ def measure(name: str, n_worlds: int, n_drones: int, device: str, n_steps: int) 
         The construction time for __init__, else the mean time per call after one untimed call.
     """
     # Add collision geometry for rendering and contacts. Other benchmarks should not be affected
-    with tempfile.NamedTemporaryFile("w", suffix=".xml", dir=Path(__file__).parent) as f:
-        f.write("""
+    default_scene = Path(__file__).parents[1] / "crazyflow/scene.xml"
+    with tempfile.NamedTemporaryFile("w", suffix=".xml") as f:
+        f.write(f"""
 <mujoco model="Blocks">
     <!-- A 4x4 grid of blocks on top of the default scene -->
-    <include file="../crazyflow/scene.xml"/>
+    <include file="{default_scene}"/>
 
     <worldbody>
         <replicate count="4" offset="1 0 0">
