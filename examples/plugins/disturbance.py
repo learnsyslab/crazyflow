@@ -13,7 +13,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from crazyflow.sim import Sim
-from crazyflow.sim.data import SimData
+from crazyflow.sim.data import Data
 from crazyflow.sim.pipeline import insert_fn_before
 
 os.environ["SCIPY_ARRAY_API"] = "1"
@@ -21,17 +21,17 @@ os.environ["SCIPY_ARRAY_API"] = "1"
 from scipy.spatial.transform import Rotation as R
 
 
-def disturbance_fn(data: SimData) -> SimData:
+def disturbance_fn(data: Data) -> Data:
     key, subkey = jax.random.split(data.core.rng_key)
-    states = data.states
-    disturbance_force = jax.random.normal(subkey, states.force.shape) * 0.2  # N, world frame
-    states = states.replace(force=disturbance_force)
+    drones = data.drones
+    disturbance_force = jax.random.normal(subkey, drones.force.shape) * 0.2  # N, world frame
+    drones = drones.replace(force=disturbance_force)
 
     key, subkey = jax.random.split(key)
-    disturbance_torque = jax.random.normal(subkey, states.torque.shape) * 0.0002  # Nm, world frame
-    states = states.replace(torque=disturbance_torque)
+    disturbance_torque = jax.random.normal(subkey, drones.torque.shape) * 0.0002  # Nm, world frame
+    drones = drones.replace(torque=disturbance_torque)
 
-    return data.replace(states=states, core=data.core.replace(rng_key=key))
+    return data.replace(drones=drones, core=data.core.replace(rng_key=key))
 
 
 def main(plot: bool = False):
@@ -47,8 +47,8 @@ def main(plot: bool = False):
     for i in range(3 * sim.control_freq):
         sim.state_control(control)
         sim.step(sim.freq // sim.control_freq)
-        pos.append(sim.data.states.pos[0, 0])
-        quat.append(sim.data.states.quat[0, 0])
+        pos.append(sim.data.drones.pos[0, 0])
+        quat.append(sim.data.drones.quat[0, 0])
         if ((i * fps) % sim.control_freq) < fps:
             sim.render()
 
@@ -63,8 +63,8 @@ def main(plot: bool = False):
     for i in range(3 * sim.control_freq):
         sim.state_control(control)
         sim.step(sim.freq // sim.control_freq)
-        pos_disturbed.append(sim.data.states.pos[0, 0])
-        quat_disturbed.append(sim.data.states.quat[0, 0])
+        pos_disturbed.append(sim.data.drones.pos[0, 0])
+        quat_disturbed.append(sim.data.drones.quat[0, 0])
         if ((i * fps) % sim.control_freq) < fps:
             sim.render()
 

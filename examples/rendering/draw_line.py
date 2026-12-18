@@ -24,7 +24,7 @@ def main():
         sim.attitude_control(cmd)
         sim.step(sim.freq // sim.control_freq)
         if i % 20 == 0:
-            pos.append(sim.data.states.pos[0, :])
+            pos.append(sim.data.drones.pos[0, :])
         if ((i * fps) % sim.control_freq) < fps:
             lines = np.array(pos)
             for i in range(n_drones):

@@ -15,7 +15,7 @@ from crazyflow.control import Control
 from crazyflow.drones import Drone
 from crazyflow.dynamics import Dynamics, load_params
 from crazyflow.sim import Sim
-from crazyflow.sim.data import SimData
+from crazyflow.sim.data import Data
 from crazyflow.sim.pipeline import append_fn
 from crazyflow.utils import leaf_replace
 
@@ -68,7 +68,7 @@ class DroneEnv(VectorEnv):
         drone: Drone = Drone.cf2x_L250,
         freq: int = 500,
         device: str = "cpu",
-        reset_randomization: Callable[[SimData, Array], SimData] | None = None,
+        reset_randomization: Callable[[Data, Array], Data] | None = None,
     ):
         """Initialize the CrazyflowEnv.
 
@@ -177,7 +177,7 @@ class DroneEnv(VectorEnv):
         raise NotImplementedError
 
     def terminated(self) -> Array:
-        return self._terminated(self.sim.data.states.pos)
+        return self._terminated(self.sim.data.drones.pos)
 
     def truncated(self) -> Array:
         return self._truncated(self.sim.time[..., 0], self.max_episode_time)
@@ -197,20 +197,20 @@ class DroneEnv(VectorEnv):
 
     def obs(self) -> dict[str, Array]:
         obs = {
-            "pos": self.sim.data.states.pos,
-            "quat": self.sim.data.states.quat,
-            "vel": self.sim.data.states.vel,
-            "ang_vel": self.sim.data.states.ang_vel,
+            "pos": self.sim.data.drones.pos,
+            "quat": self.sim.data.drones.quat,
+            "vel": self.sim.data.drones.vel,
+            "ang_vel": self.sim.data.drones.ang_vel,
         }
         # drop n_drones dimension, as it is always 1 for now
         return {k: v[:, 0, :] for k, v in obs.items()}
 
     @staticmethod
-    def _reset_randomization(data: SimData, _: SimData, mask: Array) -> SimData:
+    def _reset_randomization(data: Data, _: Data, mask: Array) -> Data:
         """Randomize the initial position and velocity of the drones.
 
         This function will get compiled into the reset function of the simulation. Therefore, it
-        must take data and mask as input arguments and must return a SimData object.
+        must take data and mask as input arguments and must return a Data object.
         """
         # Sample initial position
         shape = (data.core.n_worlds, data.core.n_drones, 3)
@@ -221,5 +221,5 @@ class DroneEnv(VectorEnv):
         pos = jax.random.uniform(key=pos_key, shape=shape, minval=pos_min, maxval=pos_max)
         # Sample initial velocity
         vel = jax.random.uniform(key=vel_key, shape=shape, minval=-1.0, maxval=1.0)
-        data = data.replace(states=leaf_replace(data.states, mask, pos=pos, vel=vel))
+        data = data.replace(drones=leaf_replace(data.drones, mask, pos=pos, vel=vel))
         return data

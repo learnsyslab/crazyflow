@@ -4,16 +4,16 @@ import pytest
 from scipy.spatial.transform import Rotation as R
 
 from crazyflow.sim import Dynamics, Sim
-from crazyflow.sim.data import SimData
+from crazyflow.sim.data import Data
 from crazyflow.sim.pipeline import append_fn
 
 
-def disturbance_fn(data: SimData) -> SimData:
+def disturbance_fn(data: Data) -> Data:
     key, subkey = jax.random.split(data.core.rng_key)
-    states = data.states
-    disturbance_force = jax.random.normal(subkey, states.force.shape) * 5e-1  # In world frame
-    states = states.replace(force=states.force + disturbance_force)
-    return data.replace(states=states, core=data.core.replace(rng_key=key))
+    drones = data.drones
+    disturbance_force = jax.random.normal(subkey, drones.force.shape) * 5e-1  # In world frame
+    drones = drones.replace(force=drones.force + disturbance_force)
+    return data.replace(drones=drones, core=data.core.replace(rng_key=key))
 
 
 @pytest.mark.parametrize("dynamics", Dynamics)
@@ -29,7 +29,7 @@ def test_disturbance(dynamics: Dynamics):
     for _ in range(n_steps):
         sim.state_control(control)
         sim.step(sim.freq // sim.control_freq)
-        pos.append(sim.data.states.pos[0, 0])
+        pos.append(sim.data.drones.pos[0, 0])
 
     sim.reset()
     append_fn(sim.step_pipeline, disturbance_fn, name="disturbance")
@@ -37,7 +37,7 @@ def test_disturbance(dynamics: Dynamics):
     for _ in range(n_steps):
         sim.state_control(control)
         sim.step(sim.freq // sim.control_freq)
-        pos_disturbed.append(sim.data.states.pos[0, 0])
+        pos_disturbed.append(sim.data.drones.pos[0, 0])
 
     # Disturbed positions should be different from unperturbed positions
     assert np.all(np.array(pos) != np.array(pos_disturbed)), "Disturbance has no effect on dynamics"

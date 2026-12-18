@@ -28,7 +28,7 @@ def test_state_interface(dynamics: Dynamics):
         sim.step(sim.freq // sim.control_freq)
 
     # Check if drone reached target position
-    distance = np.linalg.norm(sim.data.states.pos[0, 0] - np.array([0.0, 0.0, target_height]))
+    distance = np.linalg.norm(sim.data.drones.pos[0, 0] - np.array([0.0, 0.0, target_height]))
     assert distance < 0.1, f"Failed to reach target height with {dynamics} dynamics"
 
 
@@ -48,7 +48,7 @@ def test_state_interface_body_rate_feedforward():
             cmd[..., 15] = yaw_rate if feedforward else 0.0
             sim.state_control(cmd)
             sim.step(sim.freq // sim.control_freq)
-            yaw = R.from_quat(sim.data.states.quat[0, 0]).as_euler("xyz")[2]
+            yaw = R.from_quat(sim.data.drones.quat[0, 0]).as_euler("xyz")[2]
             errors.append(abs((yaw - yaw_des + np.pi) % (2 * np.pi) - np.pi))
         return np.mean(errors[sim.control_freq :])  # Skip the first second of transients
 
@@ -72,13 +72,13 @@ def test_attitude_interface(dynamics: Dynamics):
 
     for i in range(steps):
         cmd[..., :3] = target_pos * i / steps  # Linearly interpolate target position
-        pos, vel, quat = sim.data.states.pos, sim.data.states.vel, sim.data.states.quat
+        pos, vel, quat = sim.data.drones.pos, sim.data.drones.vel, sim.data.drones.quat
         rpyt, pos_err_i = jit_state2attitude(pos, quat, vel, cmd, pos_err_i, ctrl_freq=100)
         sim.attitude_control(rpyt)
         sim.step(sim.freq // sim.control_freq)
 
     # Check if drone maintained hover position
-    dpos = sim.data.states.pos[0, 0] - target_pos
+    dpos = sim.data.drones.pos[0, 0] - target_pos
     distance = np.linalg.norm(dpos)
     assert distance < 0.05, f"Failed to maintain hover with {dynamics} ({dpos})"
 
@@ -91,8 +91,8 @@ def test_body_rate_interface():
     params = body_rate.params | {"kR": jnp.zeros(3), "ki_m": jnp.zeros(3)}
     controls = sim.data.controls.replace(body_rate=body_rate.replace(params=params))
     # Spawn the drone in the air so that it can roll freely without hitting the ground
-    states = sim.data.states.replace(pos=sim.data.states.pos.at[..., 2].set(2.0))
-    sim.data = sim.data.replace(controls=controls, states=states)
+    drones = sim.data.drones.replace(pos=sim.data.drones.pos.at[..., 2].set(2.0))
+    sim.data = sim.data.replace(controls=controls, drones=drones)
 
     ang_vel_des = np.array([2.0, 0.0, 0.0])  # Roll rate command
     thrust = sim.data.params.mass[0] * np.linalg.norm(sim.data.params.gravity_vec)
@@ -103,7 +103,7 @@ def test_body_rate_interface():
     for i in range(sim.control_freq):
         sim.step(sim.freq // sim.control_freq)
         if i >= int(0.25 * sim.control_freq):  # Give the controller time to settle on the command
-            errors.append(sim.data.states.ang_vel[0, 0] - ang_vel_des)
+            errors.append(sim.data.drones.ang_vel[0, 0] - ang_vel_des)
 
     err_max = np.max(np.abs(errors))
     assert err_max < 0.02, f"Failed to track the body rate command (max error {err_max:.2e})"
@@ -117,15 +117,15 @@ def test_rotor_vel_interface():
     max_rpm = motor_force2rotor_vel(np.array([thrust_max]), rpm2thrust)[0]
 
     sim.data = sim.data.replace(
-        states=sim.data.states.replace(pos=sim.data.states.pos.at[..., 2].set(0.5))
+        drones=sim.data.drones.replace(pos=sim.data.drones.pos.at[..., 2].set(0.5))
     )
     cmd = np.full((1, 1, 4), max_rpm, dtype=np.float32)  # More RPMs than required for hover
     sim.rotor_vel_control(cmd)
     sim.step(sim.freq * 2)  # Run simulation for 2 seconds
 
     # Check if drone is not tilted
-    assert R.from_quat(sim.data.states.quat[0, 0]).magnitude() < 0.1, "Drone is tilted"
-    assert sim.data.states.pos[0, 0, 2] > 0.5, "Failed to accelerate with rotor velocity control"
+    assert R.from_quat(sim.data.drones.quat[0, 0]).magnitude() < 0.1, "Drone is tilted"
+    assert sim.data.drones.pos[0, 0, 2] > 0.5, "Failed to accelerate with rotor velocity control"
 
 
 @pytest.mark.integration
@@ -133,8 +133,8 @@ def test_rotor_vel_interface():
 def test_swarm_control(dynamics: Dynamics):
     n_worlds, n_drones = 2, 3
     sim = Sim(n_worlds=n_worlds, n_drones=n_drones, dynamics=dynamics, control=Control.state)
-    start_pos = np.asarray(sim.data.states.pos)
-    target_pos = sim.data.states.pos + np.array([0.3, 0.3, 0.3])
+    start_pos = np.asarray(sim.data.drones.pos)
+    target_pos = sim.data.drones.pos + np.array([0.3, 0.3, 0.3])
     cmd = np.zeros((n_worlds, n_drones, 16))
     cmd[..., 9:13] = R.from_euler("z", 0.0).as_quat()
     steps = int(3 * sim.control_freq)
@@ -145,7 +145,7 @@ def test_swarm_control(dynamics: Dynamics):
         sim.state_control(cmd)
         sim.step(sim.freq // sim.control_freq)
 
-    max_dist = np.max(np.linalg.norm(sim.data.states.pos - target_pos, axis=-1))
+    max_dist = np.max(np.linalg.norm(sim.data.drones.pos - target_pos, axis=-1))
     assert max_dist < 0.1, f"Failed to reach target, max dist: {max_dist}"
 
 
@@ -164,8 +164,8 @@ def test_yaw_rotation(dynamics: Dynamics):
 
     sim.state_control(cmd)
     sim.step(200 * sim.freq // sim.control_freq)  # Run simulation for 2 seconds
-    pos = sim.data.states.pos[0, 0]
-    rot = R.from_quat(sim.data.states.quat[0, 0])
+    pos = sim.data.drones.pos[0, 0]
+    rot = R.from_quat(sim.data.drones.quat[0, 0])
     distance = np.linalg.norm(pos - np.array([0.2, 0.2, 0.2]))
     assert distance < 0.1, f"Failed to reach target, distance: {distance}"
     angle = rot.as_euler("xyz")[2]

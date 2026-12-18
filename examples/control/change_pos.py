@@ -21,13 +21,13 @@ def main():
     # Replace the position of the first drone in the first world. JAX arrays are immutable, which is
     # why we cannot change the sim.data object in-place. Instead, we need to create a new sim.data
     # object with the desired changes by calling sim.data.replace(). The same logic applies to the
-    # sim.data.states object contained within sim.data, and the sim.data.states.pos array. For more
+    # sim.data.drones object contained within sim.data, and the sim.data.drones.pos array. For more
     # information on changing JAX arrays, see:
     # https://jax.readthedocs.io/en/latest/notebooks/Common_Gotchas_in_JAX.html#in-place-updates
     sim.data = sim.data.replace(
-        states=sim.data.states.replace(
-            pos=sim.data.states.pos.at[0, 0].set(np.array([0.5, 0.5, 0.2])),
-            rotor_vel=sim.data.states.rotor_vel.at[0, 0].set(np.ones(4) * 20000),
+        drones=sim.data.drones.replace(
+            pos=sim.data.drones.pos.at[0, 0].set(np.array([0.5, 0.5, 0.2])),
+            rotor_vel=sim.data.drones.rotor_vel.at[0, 0].set(np.ones(4) * 20000),
         )
     )
     control = np.zeros((sim.n_worlds, sim.n_drones, 16))

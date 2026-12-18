@@ -20,7 +20,6 @@ os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
 
 import jax
 import jax.numpy as jnp
-import mujoco
 import numpy as np
 import splax
 from scipy.spatial.transform import Rotation as R
@@ -76,17 +75,11 @@ def _camera_viewmats(
 
 def _build_renderer(sim: Sim) -> Callable[[Array, Array], Array]:
     """Build a differentiable FPV renderer parameterized by z and yaw."""
-    camera_id = mujoco.mj_name2id(sim.mj_model, mujoco.mjtObj.mjOBJ_CAMERA, "0:fpv_cam")
-    if camera_id < 0:
-        raise ValueError("Camera '0:fpv_cam' not found in the model")
+    cameras, camera_id = sim.data.cameras, sim.scene.camera_names.index("0:fpv_cam")
+    camera_position = cameras.pos[camera_id]
+    camera_rotation = R.from_quat(cameras.quat[camera_id])
 
-    camera_position = jnp.asarray(sim.mj_model.cam_pos[camera_id], dtype=jnp.float32)
-    camera_quaternion = jnp.roll(
-        jnp.asarray(sim.mj_model.cam_quat[camera_id], dtype=jnp.float32), -1
-    )  # wxyz -> xyzw
-    camera_rotation = R.from_quat(camera_quaternion)
-
-    f, c = camera_intrinsics(sim.mj_model, camera_id, RESOLUTION)
+    f, c = camera_intrinsics(sim.scene.camera_fovy[camera_id], RESOLUTION)
     splats = sim.data.plugins[SPLATS_KEY]
     background = jnp.zeros(3, dtype=splats.means.dtype)
     image_shape = (RESOLUTION[1], RESOLUTION[0])

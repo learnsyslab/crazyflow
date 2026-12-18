@@ -10,7 +10,7 @@ from jax import Array
 
 from crazyflow.dynamics import Dynamics
 from crazyflow.envs.drone_env import DroneEnv
-from crazyflow.sim.data import SimData
+from crazyflow.sim.data import Data
 from crazyflow.utils import leaf_replace
 
 
@@ -72,11 +72,11 @@ class ReachPosEnv(DroneEnv):
     def obs(self) -> dict[str, Array]:
         obs = super().obs()
         # drop n_drones dimension, as it is always 1 for now
-        obs["difference_to_goal"] = self._goal - self.sim.data.states.pos[:, 0, :]
+        obs["difference_to_goal"] = self._goal - self.sim.data.drones.pos[:, 0, :]
         return obs
 
     def reward(self) -> Array:
-        return self._reward(self.terminated(), self.sim.data.states.pos, self._goal)
+        return self._reward(self.terminated(), self.sim.data.drones.pos, self._goal)
 
     @staticmethod
     @jax.jit
@@ -100,12 +100,12 @@ class ReachPosEnv(DroneEnv):
 
     @staticmethod
     def _reset_randomization(
-        data: SimData, _: SimData, mask: Array, pmin: Array, pmax: Array, vmin: float, vmax: float
-    ) -> SimData:
+        data: Data, _: Data, mask: Array, pmin: Array, pmax: Array, vmin: float, vmax: float
+    ) -> Data:
         shape = (data.core.n_worlds, data.core.n_drones, 3)
         key, pos_key, vel_key = jax.random.split(data.core.rng_key, 3)
         data = data.replace(core=data.core.replace(rng_key=key))
         pos = jax.random.uniform(key=pos_key, shape=shape, minval=pmin, maxval=pmax)
         vel = jax.random.uniform(key=vel_key, shape=shape, minval=vmin, maxval=vmax)
-        data = data.replace(states=leaf_replace(data.states, mask, pos=pos, vel=vel))
+        data = data.replace(drones=leaf_replace(data.drones, mask, pos=pos, vel=vel))
         return data

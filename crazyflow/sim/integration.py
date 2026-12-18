@@ -10,7 +10,7 @@ from jax import Array
 from jax.numpy import vectorize
 from jax.scipy.spatial.transform import Rotation as R
 
-from crazyflow.sim.data import SimData, SimStateDeriv
+from crazyflow.sim.data import Data, Derivatives
 
 
 class Integrator(StrEnum):
@@ -20,7 +20,7 @@ class Integrator(StrEnum):
     default = euler
 
 
-def euler(data: SimData, deriv_fn: Callable[[SimData], SimStateDeriv]) -> SimData:
+def euler(data: Data, deriv_fn: Callable[[Data], Derivatives]) -> Data:
     """Explicit Euler integration.
 
     Args:
@@ -33,7 +33,7 @@ def euler(data: SimData, deriv_fn: Callable[[SimData], SimStateDeriv]) -> SimDat
     return integrate(data, deriv_fn(data), dt=1 / data.core.freq)
 
 
-def rk4(data: SimData, deriv_fn: Callable[[SimData], SimStateDeriv]) -> SimData:
+def rk4(data: Data, deriv_fn: Callable[[Data], Derivatives]) -> Data:
     """Runge-Kutta 4 integration.
 
     Args:
@@ -51,7 +51,7 @@ def rk4(data: SimData, deriv_fn: Callable[[SimData], SimStateDeriv]) -> SimData:
     return integrate(data, rk4_average(k1, k2, k3, k4), dt=dt)
 
 
-def symplectic_euler(data: SimData, deriv_fn: Callable[[SimData], SimStateDeriv]) -> SimData:
+def symplectic_euler(data: Data, deriv_fn: Callable[[Data], Derivatives]) -> Data:
     """Symplectic Euler integration.
 
     Args:
@@ -61,46 +61,44 @@ def symplectic_euler(data: SimData, deriv_fn: Callable[[SimData], SimStateDeriv]
     return integrate_symplectic(data, deriv_fn(data), dt=1 / data.core.freq)
 
 
-def rk4_average(
-    k1: SimStateDeriv, k2: SimStateDeriv, k3: SimStateDeriv, k4: SimStateDeriv
-) -> SimStateDeriv:
+def rk4_average(k1: Derivatives, k2: Derivatives, k3: Derivatives, k4: Derivatives) -> Derivatives:
     """Average four derivatives according to the RK4 rules."""
     return jax.tree.map(lambda x1, x2, x3, x4: (x1 + 2 * x2 + 2 * x3 + x4) / 6, k1, k2, k3, k4)
 
 
-def integrate(data: SimData, deriv: SimStateDeriv, dt: float) -> SimData:
+def integrate(data: Data, deriv: Derivatives, dt: float) -> Data:
     """Integrate the dynamics forward in time."""
-    states = data.states
+    drones = data.drones
 
-    pos, quat, vel, ang_vel = states.pos, states.quat, states.vel, states.ang_vel
-    rotor_vel = states.rotor_vel
+    pos, quat, vel, ang_vel = drones.pos, drones.quat, drones.vel, drones.ang_vel
+    rotor_vel = drones.rotor_vel
     dpos, drot = deriv.vel, deriv.ang_vel
     dvel, dang_vel, drotor_vel = deriv.acc, deriv.ang_acc, deriv.rotor_acc
 
     next_pos, next_quat, next_vel, next_ang_vel, next_rotor_vel = _integrate(
         pos, quat, vel, ang_vel, rotor_vel, dpos, drot, dvel, dang_vel, drotor_vel, dt
     )
-    states = states.replace(
+    drones = drones.replace(
         pos=next_pos, quat=next_quat, vel=next_vel, ang_vel=next_ang_vel, rotor_vel=next_rotor_vel
     )
-    return data.replace(states=states)
+    return data.replace(drones=drones)
 
 
-def integrate_symplectic(data: SimData, deriv: SimStateDeriv, dt: float) -> SimData:
+def integrate_symplectic(data: Data, deriv: Derivatives, dt: float) -> Data:
     """Integrate the dynamics forward in time."""
-    states = data.states
+    drones = data.drones
 
-    pos, quat, vel, ang_vel = states.pos, states.quat, states.vel, states.ang_vel
-    rotor_vel = states.rotor_vel
+    pos, quat, vel, ang_vel = drones.pos, drones.quat, drones.vel, drones.ang_vel
+    rotor_vel = drones.rotor_vel
     dvel, dang_vel, drotor_vel = deriv.acc, deriv.ang_acc, deriv.rotor_acc
 
     next_pos, next_quat, next_vel, next_ang_vel, next_rotor_vel = _integrate_symplectic(
         pos, quat, vel, ang_vel, rotor_vel, dvel, dang_vel, drotor_vel, dt
     )
-    states = states.replace(
+    drones = drones.replace(
         pos=next_pos, quat=next_quat, vel=next_vel, ang_vel=next_ang_vel, rotor_vel=next_rotor_vel
     )
-    return data.replace(states=states)
+    return data.replace(drones=drones)
 
 
 @partial(

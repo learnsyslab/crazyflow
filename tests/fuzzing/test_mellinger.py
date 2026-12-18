@@ -284,7 +284,7 @@ def test_end_to_end(
     sim.reset()
     data = sim.data
     controls = sim.data.controls
-    data = data.replace(states=data.states.replace(pos=pos, vel=vel, quat=quat, ang_vel=ang_vel))
+    data = data.replace(drones=data.drones.replace(pos=pos, vel=vel, quat=quat, ang_vel=ang_vel))
     controls = controls.replace(state=data.controls.state.replace(pos_err_i=pos_err_i))
     controls = controls.replace(
         attitude=data.controls.attitude.replace(

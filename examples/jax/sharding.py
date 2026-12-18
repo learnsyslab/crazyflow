@@ -19,19 +19,19 @@ def main():
     devices = jax.devices("cpu")
     sim = Sim(n_worlds=4 * len(devices), device="cpu")  # Worlds must be divisible by n_devices
     sim.step(10)
-    single_device_pos = sim.data.states.pos
+    single_device_pos = sim.data.drones.pos
 
     sim.reset()
     sim.shard(world_mesh(devices))
     sim.step(10)
 
-    pos, gravity = sim.data.states.pos, sim.data.params.gravity_vec
+    pos, gravity = sim.data.drones.pos, sim.data.params.gravity_vec
     print(f"Distributing {sim.n_worlds} worlds over {len(devices)} devices")
     # Arrays that carry a world axis are partitioned. Shared params are replicated on every device
     print("  Placement")
     print(f"    {'position':<{10}}  {str(pos.shape):<{10}}  {pos.sharding.spec}")
     print(f"    {'gravity':<{10}}  {str(gravity.shape):<{10}}  {gravity.sharding.spec}")
-    print("  Shards of states.pos")
+    print("  Shards of drones.pos")
     for shard in pos.addressable_shards:
         print(f"    {shard.device}  {shard.data.shape[0]} worlds")
 

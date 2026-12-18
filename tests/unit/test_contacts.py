@@ -35,10 +35,10 @@ def test_contacts_between_drones(box_collision: bool):
     if box_collision:
         use_box_collision(sim, True)
     sim.reset()
-    states = sim.data.states
+    drones = sim.data.drones
     # Place both drones at the same position above the floor
-    pos = states.pos.at[:, 1, :].set(states.pos[:, 0, :]).at[..., 2].set(1.0)
-    sim.data = sim.data.replace(states=states.replace(pos=pos))
+    pos = drones.pos.at[:, 1, :].set(drones.pos[:, 0, :]).at[..., 2].set(1.0)
+    sim.data = sim.data.replace(drones=drones.replace(pos=pos))
     sim.data = sim.data.replace(core=sim.data.core.replace(mjx_synced=False))
     assert jnp.all(sim.contacts()), "Overlapping drones should be in contact"
     sim.close()
@@ -53,7 +53,7 @@ def test_use_box_collision(box_collision: bool, fused_mjx_model: bool):
     use_box_collision(sim, box_collision)
     sim.reset()
     pos = jnp.array([[[0.0, 0.0, 1.0], [0.16, 0.0, 1.0]]])
-    sim.data = sim.data.replace(states=sim.data.states.replace(pos=pos))
+    sim.data = sim.data.replace(drones=sim.data.drones.replace(pos=pos))
     sim.data = sim.data.replace(core=sim.data.core.replace(mjx_synced=False))
     assert jnp.all(sim.contacts() != box_collision)
     sim.close()
@@ -63,10 +63,10 @@ def test_use_box_collision(box_collision: bool, fused_mjx_model: bool):
 def test_contacts_ignore():
     sim = Sim(n_worlds=2, n_drones=3)
     sim.reset()
-    pos = sim.data.states.pos.at[..., 2].set(1.0)
+    pos = sim.data.drones.pos.at[..., 2].set(1.0)
     pos = pos.at[0, 1].set(pos[0, 0])  # World 0: drones 0 and 1 overlap
     pos = pos.at[1, 2, 2].set(-0.05)  # World 1: drone 2 is in the floor
-    sim.data = sim.data.replace(states=sim.data.states.replace(pos=pos))
+    sim.data = sim.data.replace(drones=sim.data.drones.replace(pos=pos))
     sim.data = sim.data.replace(core=sim.data.core.replace(mjx_synced=False))
     expected = jnp.array([[True, True, False], [False, False, True]])
     assert jnp.array_equal(sim.contacts(), expected)
@@ -97,10 +97,10 @@ def test_contacts_ignore():
 def test_contact_bodies():
     sim = Sim(n_worlds=2, n_drones=3)
     sim.reset()
-    pos = sim.data.states.pos.at[..., 2].set(1.0)
+    pos = sim.data.drones.pos.at[..., 2].set(1.0)
     pos = pos.at[0, 1].set(pos[0, 0])  # World 0: drones 0 and 1 overlap
     pos = pos.at[1, 2, 2].set(-0.05)  # World 1: drone 2 is in the floor
-    sim.data = sim.data.replace(states=sim.data.states.replace(pos=pos))
+    sim.data = sim.data.replace(drones=sim.data.drones.replace(pos=pos))
     sim.data = sim.data.replace(core=sim.data.core.replace(mjx_synced=False))
     body1, body2, touching = sim.contact_bodies()
     assert body1.shape == body2.shape == touching.shape
@@ -144,9 +144,9 @@ def test_contacts_with_obstacle(mocap: bool):
     sim = Sim(control=Control.attitude, freq=500, device="cpu")
     _attach_obstacle(sim, obstacle_pos, mocap=mocap)
     sim.reset()
-    states = sim.data.states
-    pos = states.pos.at[..., :].set(jnp.array(obstacle_pos))
-    sim.data = sim.data.replace(states=states.replace(pos=pos))
+    drones = sim.data.drones
+    pos = drones.pos.at[..., :].set(jnp.array(obstacle_pos))
+    sim.data = sim.data.replace(drones=drones.replace(pos=pos))
     sim.data = sim.data.replace(core=sim.data.core.replace(mjx_synced=False))
     assert jnp.all(sim.contacts()), "Drone should collide with the obstacle"
     sim.build_contact_fn(ignore=["0:obstacle"])
@@ -179,7 +179,7 @@ def test_capped_contacts_identify_colliding_drones():
     sim.reset()
     pos = np.stack([[i * 2.0, 0.0, 1.0] for i in range(n_drones)])[None]
     pos[0, 4] = pos[0, 3]  # overlap drones 3 and 4, leave the rest far apart
-    sim.data = sim.data.replace(states=sim.data.states.replace(pos=jnp.array(pos)))
+    sim.data = sim.data.replace(drones=sim.data.drones.replace(pos=jnp.array(pos)))
     sim.step()
     expected = (jnp.arange(n_drones) == 3) | (jnp.arange(n_drones) == 4)
     assert jnp.array_equal(sim.contacts()[0], expected), "Only drones 3 and 4 should collide"

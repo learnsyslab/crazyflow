@@ -45,8 +45,8 @@ def test_drone_camera_follows_drone(cam_name: str):
     cam_pos_before = sim.mj_data.cam_xpos[cam_id].copy()
     # Teleport the drone and force a re-sync of the mjx data on the next render
     offset = np.array([1.0, 2.0, 3.0])
-    states = sim.data.states.replace(pos=sim.data.states.pos + offset)
-    sim.data = sim.data.replace(states=states, core=sim.data.core.replace(mjx_synced=False))
+    drones = sim.data.drones.replace(pos=sim.data.drones.pos + offset)
+    sim.data = sim.data.replace(drones=drones, core=sim.data.core.replace(mjx_synced=False))
     sim.render(mode="rgb_array", camera=cam_name)
     cam_pos_after = sim.mj_data.cam_xpos[cam_id].copy()
     sim.close()
@@ -77,9 +77,9 @@ def test_render_spins_props(dynamics: Dynamics):
     sim.render(mode="rgb_array")
     quat_before = sim.mj_data.xquat[ids].copy()
     # 7.5 RPM for one second turns each prop by 45 degrees
-    states = sim.data.states.replace(rotor_vel=sim.data.states.rotor_vel + 7.5)
+    drones = sim.data.drones.replace(rotor_vel=sim.data.drones.rotor_vel + 7.5)
     core = sim.data.core.replace(steps=sim.data.core.steps + sim.freq)
-    sim.data = sim.data.replace(states=states, core=core)
+    sim.data = sim.data.replace(drones=drones, core=core)
     sim.render(mode="rgb_array")
     quat_after = sim.mj_data.xquat[ids].copy()
     sim.close()

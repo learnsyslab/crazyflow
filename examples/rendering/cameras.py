@@ -81,9 +81,8 @@ def main(plot: bool = False, save: bool = False):
     )
     add_smiley(sim)
     sim.reset()
-    pos = sim.data.states.pos.at[...].set([-1, 0, 0])
-    states = sim.data.states.replace(pos=pos)
-    sim.data = sim.data.replace(states=states)
+    pos = sim.data.drones.pos.at[...].set([-1, 0, 0])
+    sim.data = sim.data.replace(drones=sim.data.drones.replace(pos=pos))
     duration = 5
     fps = 50
     resolution = (160, 120)

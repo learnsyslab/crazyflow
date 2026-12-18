@@ -17,7 +17,7 @@ from crazyflow.control import Control
 from crazyflow.dynamics import supported_dynamics
 from crazyflow.exception import ConfigError
 from crazyflow.sim import Dynamics, Sim
-from crazyflow.sim.data import ControlData, SimData
+from crazyflow.sim.data import ControlData, Data
 from crazyflow.sim.integration import Integrator
 from crazyflow.sim.sim import rotor_vel_limits, sync_sim2mjx
 
@@ -71,10 +71,10 @@ def test_sim_init(dynamics: Dynamics, device: str, control: Control, n_worlds: i
     assert sim.dynamics == dynamics
 
     # Test state buffer shapes
-    array_meta_assert(sim.data.states.pos, (n_worlds, n_drones, 3), device, "pos")
-    array_meta_assert(sim.data.states.quat, (n_worlds, n_drones, 4), device, "quat")
-    array_meta_assert(sim.data.states.vel, (n_worlds, n_drones, 3), device, "vel")
-    array_meta_assert(sim.data.states.ang_vel, (n_worlds, n_drones, 3), device, "ang_vel")
+    array_meta_assert(sim.data.drones.pos, (n_worlds, n_drones, 3), device, "pos")
+    array_meta_assert(sim.data.drones.quat, (n_worlds, n_drones, 4), device, "quat")
+    array_meta_assert(sim.data.drones.vel, (n_worlds, n_drones, 3), device, "vel")
+    array_meta_assert(sim.data.drones.ang_vel, (n_worlds, n_drones, 3), device, "ang_vel")
 
     # Test control buffer shapes
     if control == Control.state:
@@ -110,7 +110,7 @@ def test_sim_init(dynamics: Dynamics, device: str, control: Control, n_worlds: i
 @pytest.mark.parametrize("dynamics", Dynamics)
 @pytest.mark.parametrize("control", Control)
 def test_sim_data_buffers_are_distinct(dynamics: Dynamics, control: Control, device: str):
-    """Every leaf of SimData must own its buffer, or XLA refuses to donate the pytree."""
+    """Every leaf of Data must own its buffer, or XLA refuses to donate the pytree."""
     if dynamics != Dynamics.first_principles and control in (
         Control.body_rate,
         Control.force_torque,
@@ -120,6 +120,8 @@ def test_sim_data_buffers_are_distinct(dynamics: Dynamics, control: Control, dev
     sim = Sim(n_worlds=2, dynamics=dynamics, device=device, control=control)
     owners: dict[int, str] = {}
     for path, leaf in jax.tree_util.tree_leaves_with_path(sim.data):
+        if leaf.size == 0:  # Empty arrays have no buffer
+            continue
         name, ptr = jax.tree_util.keystr(path), leaf.unsafe_buffer_pointer()
         assert ptr not in owners, f"{name} shares its buffer with {owners[ptr]}"
         owners[ptr] = name
@@ -135,16 +137,16 @@ def test_reset(device: str, dynamics: Dynamics, n_worlds: int, n_drones: int):
 
     # Modify states
     data = sim.data
-    states, controls, params, core = data.states, data.controls, data.params, data.core
+    drones, controls, params, core = data.drones, data.controls, data.params, data.core
     core = core.replace(steps=core.steps + 100)
     controls = controls.replace(state=None)
     controls = controls.replace(
         force_torque=controls.force_torque.replace(cmd=jnp.ones((n_worlds, n_drones, 4)))
     )
-    states = states.replace(pos=states.pos.at[:, :, 2].set(1.0))
+    drones = drones.replace(pos=drones.pos.at[:, :, 2].set(1.0))
     mass = jnp.broadcast_to(params.mass, (n_worlds, n_drones, 1)).at[:, n_drones - 1].set(1.0)
     params = params.replace(mass=mass)  # Per-drone masses
-    sim.data = data.replace(states=states, controls=controls, params=params, core=core)
+    sim.data = data.replace(drones=drones, controls=controls, params=params, core=core)
     sim.reset()
 
     data = jax.tree.flatten_with_path(sim.data)[0]
@@ -172,7 +174,7 @@ def test_reset_masked(device: str, dynamics: Dynamics):
 
     # Modify states
     data = sim.data
-    states, controls, params, core = data.states, data.controls, data.params, data.core
+    drones, controls, params, core = data.drones, data.controls, data.params, data.core
     # Use per-drone masses to verify per-world params resets
     params = params.replace(mass=jnp.broadcast_to(params.mass, (sim.n_worlds, sim.n_drones, 1)))
     sim.data = data = data.replace(params=params)
@@ -181,9 +183,9 @@ def test_reset_masked(device: str, dynamics: Dynamics):
     controls = controls.replace(state=None)
     controls = controls.replace(force_torque=controls.force_torque.replace(cmd=jnp.ones((2, 1, 4))))
     controls = controls.replace(force_torque=controls.force_torque.replace(steps=jnp.ones((2, 1))))
-    states = states.replace(pos=states.pos.at[:, :, 2].set(1.0))
+    drones = drones.replace(pos=drones.pos.at[:, :, 2].set(1.0))
     params = params.replace(mass=params.mass.at[..., 0].set(1.0))
-    sim.data = data.replace(states=states, controls=controls, params=params, core=core)
+    sim.data = data.replace(drones=drones, controls=controls, params=params, core=core)
 
     # Reset only first world
     mask = jnp.array([True, False])
@@ -205,7 +207,7 @@ def test_reset_masked(device: str, dynamics: Dynamics):
 
     # Check world 2 kept modifications
     data = sim.data
-    assert jnp.all(data.states.pos[1, :, 2] == 1.0), "World 2 pos was reset"
+    assert jnp.all(data.drones.pos[1, :, 2] == 1.0), "World 2 pos was reset"
     assert jnp.all(data.controls.force_torque.cmd[1, ...] == 1.0), "World 2 cmd was reset"
     assert jnp.all(data.params.mass[1, 0, 0] == 1.0), "World 2 mass was reset"
     assert jnp.all(data.core.steps[1] == 100), "World 2 steps were reset"
@@ -344,7 +346,7 @@ def test_render_rgb_array(device: str):
 def test_device(device: str):
     sim = Sim(n_worlds=2, dynamics=Dynamics.so_rpy, device=device)
     sim.step()
-    assert sim.data.states.pos.device == jax.devices(device)[0]
+    assert sim.data.drones.pos.device == jax.devices(device)[0]
 
 
 @pytest.mark.unit
@@ -446,10 +448,10 @@ def test_floor_penetration(dynamics: Dynamics):
     for _ in range(5):  # 0.1 seconds at 500Hz
         sim.step(10)
         # Check that drone never goes below floor
-        z_pos = sim.data.states.pos[..., 2]
+        z_pos = sim.data.drones.pos[..., 2]
         assert jnp.all(z_pos >= -0.001), f"Drone penetrated floor: z={z_pos.min()}"
     # Check that the drone ended up on the floor (very close to z=0)
-    final_z_pos = sim.data.states.pos[..., 2]
+    final_z_pos = sim.data.drones.pos[..., 2]
     assert jnp.all(final_z_pos == -0.001), f"Drone should be on floor but z={final_z_pos}"
     sim.close()
 
@@ -471,12 +473,12 @@ def test_rotor_vel_clip(integrator: Integrator):
         sim.reset()
         sim.rotor_vel_control(np.full((1, 1, 4), target))
         sim.step()
-        rotor_vel_ref = sim.data.states.rotor_vel
+        rotor_vel_ref = sim.data.drones.rotor_vel
         sim.reset()
         sim.rotor_vel_control(np.full((1, 1, 4), value))
         sim.step()
         assert jnp.all(sim.data.controls.rotor_vel == target)
-        assert jnp.allclose(sim.data.states.rotor_vel, rotor_vel_ref)
+        assert jnp.allclose(sim.data.drones.rotor_vel, rotor_vel_ref)
     sim.close()
 
 
@@ -496,13 +498,13 @@ def test_thrust_clip(dynamics: Dynamics, integrator: Integrator):
         sim.reset()
         sim.attitude_control(np.array([[[0.0, 0.0, 0.0, target]]]))
         sim.step()
-        vel_ref, rotor_vel_ref = sim.data.states.vel, sim.data.states.rotor_vel
+        vel_ref, rotor_vel_ref = sim.data.drones.vel, sim.data.drones.rotor_vel
         sim.reset()
         sim.attitude_control(np.array([[[0.0, 0.0, 0.0, value]]]))
         sim.step()
         assert jnp.all(sim.data.controls.attitude.cmd[..., -1] == target)
-        assert jnp.allclose(sim.data.states.vel, vel_ref)
-        assert jnp.allclose(sim.data.states.rotor_vel, rotor_vel_ref)
+        assert jnp.allclose(sim.data.drones.vel, vel_ref)
+        assert jnp.allclose(sim.data.drones.rotor_vel, rotor_vel_ref)
     sim.close()
 
 
@@ -583,16 +585,16 @@ def test_scan_results(dynamics: Dynamics):
     sim.reset()
     cmd = np.zeros((sim.n_worlds, sim.n_drones, 16))
     cmd[..., 9:13] = R.from_euler("z", 0.0).as_quat()
-    cmd[..., :3] = sim.data.states.pos + np.array([0.3, 0.3, 0.3])
+    cmd[..., :3] = sim.data.drones.pos + np.array([0.3, 0.3, 0.3])
     sim.state_control(cmd)
     n_steps, n_iters = sim.freq // sim.control_freq, 100  # 1 second at 100Hz
     for _ in range(n_iters):
         sim.step(n_steps)
-    pos_loop_steps = sim.data.states.pos
+    pos_loop_steps = sim.data.drones.pos
     sim.reset()
     sim.state_control(cmd)
     sim.step(n_steps * n_iters)
-    pos_scan_steps = sim.data.states.pos
+    pos_scan_steps = sim.data.drones.pos
     assert np.all(pos_loop_steps[..., 2] > 0.1), "Drones should have moved"
     assert np.allclose(pos_scan_steps, pos_loop_steps), "Scan results should be identical"
     sim.close()
@@ -603,9 +605,9 @@ def test_scan_results(dynamics: Dynamics):
 def test_build_data(control: Control):
     sim = Sim(control=control)
     data = sim.build_data()
-    assert isinstance(data, SimData), "build_data() must return a SimData instance"
+    assert isinstance(data, Data), "build_data() must return a Data instance"
     default_data = sim.build_default_data()
-    assert isinstance(default_data, SimData), "build_default_data() must return a SimData instance"
+    assert isinstance(default_data, Data), "build_default_data() must return a Data instance"
 
 
 @pytest.mark.unit

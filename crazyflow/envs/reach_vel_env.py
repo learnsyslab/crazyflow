@@ -41,11 +41,11 @@ class ReachVelEnv(DroneEnv):
     def obs(self) -> dict[str, Array]:
         obs = super().obs()
         # drop n_drones dimension, as it is always 1 for now
-        obs["difference_to_target_vel"] = self._goal_vel - self.sim.data.states.vel[:, 0, :]
+        obs["difference_to_target_vel"] = self._goal_vel - self.sim.data.drones.vel[:, 0, :]
         return obs
 
     def reward(self) -> Array:
-        return self._reward(self.terminated(), self.sim.data.states.vel, self._goal_vel)
+        return self._reward(self.terminated(), self.sim.data.drones.vel, self._goal_vel)
 
     @staticmethod
     @jax.jit

@@ -19,13 +19,13 @@ from scipy.spatial.transform import Rotation as R
 
 from crazyflow.control import Control
 from crazyflow.sim import Sim
-from crazyflow.sim.data import SimData
+from crazyflow.sim.data import Data
 from crazyflow.sim.pipeline import append_fn
 from crazyflow.utils import grid_2d, leaf_replace
 
 
 @jax.jit
-def randomize_mass(data: SimData, default_data: SimData, mask: Array | None = None) -> SimData:
+def randomize_mass(data: Data, default_data: Data, mask: Array | None = None) -> Data:
     key, mass_key = jax.random.split(data.core.rng_key)
     data = data.replace(core=data.core.replace(rng_key=key))  # Make sure to update the rng_key
     # The default mass (1,) is shared by all drones. Scaling it to (n_worlds, n_drones, 1) gives
@@ -38,7 +38,7 @@ def randomize_mass(data: SimData, default_data: SimData, mask: Array | None = No
 
 
 @jax.jit
-def randomize_inertia(data: SimData, default_data: SimData, mask: Array | None = None) -> SimData:
+def randomize_inertia(data: Data, default_data: Data, mask: Array | None = None) -> Data:
     key, inertia_key = jax.random.split(data.core.rng_key)
     data = data.replace(core=data.core.replace(rng_key=key))
     shape = (data.core.n_worlds, data.core.n_drones, 3, 3)  # Randomize J across worlds
@@ -49,9 +49,7 @@ def randomize_inertia(data: SimData, default_data: SimData, mask: Array | None =
 
 
 @jax.jit
-def randomize_thrust_curve(
-    data: SimData, default_data: SimData, mask: Array | None = None
-) -> SimData:
+def randomize_thrust_curve(data: Data, default_data: Data, mask: Array | None = None) -> Data:
     key, thrust_key = jax.random.split(data.core.rng_key)
     data = data.replace(core=data.core.replace(rng_key=key))
     # The default thrust curve coefficients are shared by all drones and motors with shape (1, 3).
@@ -64,9 +62,7 @@ def randomize_thrust_curve(
 
 
 @jax.jit
-def randomize_torque_curve(
-    data: SimData, default_data: SimData, mask: Array | None = None
-) -> SimData:
+def randomize_torque_curve(data: Data, default_data: Data, mask: Array | None = None) -> Data:
     key, torque_key = jax.random.split(data.core.rng_key)
     data = data.replace(core=data.core.replace(rng_key=key))
     shape = (data.core.n_worlds, data.core.n_drones, 4, 3)  # 3 per motor, so (N, M, 4, 3)
@@ -77,9 +73,7 @@ def randomize_torque_curve(
 
 
 @jax.jit
-def randomize_rotor_dynamics(
-    data: SimData, default_data: SimData, mask: Array | None = None
-) -> SimData:
+def randomize_rotor_dynamics(data: Data, default_data: Data, mask: Array | None = None) -> Data:
     key, rotor_key = jax.random.split(data.core.rng_key)
     data = data.replace(core=data.core.replace(rng_key=key))
     shape = (data.core.n_worlds, data.core.n_drones, 4, 4)
@@ -90,9 +84,7 @@ def randomize_rotor_dynamics(
 
 
 @jax.jit
-def randomize_prop_inertia(
-    data: SimData, default_data: SimData, mask: Array | None = None
-) -> SimData:
+def randomize_prop_inertia(data: Data, default_data: Data, mask: Array | None = None) -> Data:
     key, prop_key = jax.random.split(data.core.rng_key)
     data = data.replace(core=data.core.replace(rng_key=key))
     # Default propeller inertia is shared by all drones and motors with shape (1,). Using
@@ -105,9 +97,7 @@ def randomize_prop_inertia(
 
 
 @jax.jit
-def randomize_arm_length(
-    data: SimData, default_data: SimData, mask: Array | None = None
-) -> SimData:
+def randomize_arm_length(data: Data, default_data: Data, mask: Array | None = None) -> Data:
     key, arm_key = jax.random.split(data.core.rng_key)
     data = data.replace(core=data.core.replace(rng_key=key))
     shape = (data.core.n_worlds, data.core.n_drones, 4)  # Same as for propeller inertia
@@ -118,7 +108,7 @@ def randomize_arm_length(
 
 
 @jax.jit
-def randomize_drag(data: SimData, default_data: SimData, mask: Array | None = None) -> SimData:
+def randomize_drag(data: Data, default_data: Data, mask: Array | None = None) -> Data:
     key, drag_key = jax.random.split(data.core.rng_key)
     data = data.replace(core=data.core.replace(rng_key=key))
     shape = (data.core.n_worlds, data.core.n_drones, 3, 3)
