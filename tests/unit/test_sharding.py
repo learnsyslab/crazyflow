@@ -45,7 +45,7 @@ def test_placement(platform: str, at_construction: bool, n_drones: int):
     else:
         sim = Sim(n_worlds=n_worlds, n_drones=n_drones, device=platform)
         sim.shard(mesh)
-    assert sim.data.states.pos.sharding.spec == PartitionSpec("worlds")
+    assert sim.data.drones.pos.sharding.spec == PartitionSpec("worlds")
     assert sim.data.params.mass.sharding.spec == PartitionSpec()
     assert sim.data.params.gravity_vec.sharding.spec == PartitionSpec()
     assert sim.data.params.rotor_dyn_coef.sharding.spec == PartitionSpec()
@@ -95,11 +95,11 @@ def test_sharded_step_values(platform: str):
     devices = jax.devices(platform)
     sim = Sim(n_worlds=2 * len(devices), device=platform)
     sim.step(10)
-    pos = np.asarray(sim.data.states.pos)  # Copy to np for comparison across shardings
+    pos = np.asarray(sim.data.drones.pos)  # Copy to np for comparison across shardings
     sim.reset()
     sim.shard(world_mesh(devices))
     sim.step(10)
-    assert np.allclose(np.asarray(sim.data.states.pos), pos, atol=1e-6)
+    assert np.allclose(np.asarray(sim.data.drones.pos), pos, atol=1e-6)
 
 
 @pytest.mark.unit
@@ -110,9 +110,9 @@ def test_sharded_contacts(platform: str):
     n_worlds = 2 * len(devices)
     grounded = jnp.arange(n_worlds) % 2 == 0
     sim = Sim(n_worlds=n_worlds, device=platform, mesh=world_mesh(devices))
-    pos = sim.data.states.pos.at[:, 0, 2].set(jnp.where(grounded, -0.05, 1.0))
+    pos = sim.data.drones.pos.at[:, 0, 2].set(jnp.where(grounded, -0.05, 1.0))
     sim.data = sim.data.replace(
-        states=sim.data.states.replace(pos=pos), core=sim.data.core.replace(mjx_synced=False)
+        drones=sim.data.drones.replace(pos=pos), core=sim.data.core.replace(mjx_synced=False)
     )
     assert jnp.array_equal(sim.contacts()[:, 0], grounded), "wrong worlds collide"
     sim.close()

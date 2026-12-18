@@ -13,7 +13,7 @@ from crazyflow.control import Control
 from crazyflow.sim import Sim
 
 if TYPE_CHECKING:
-    from crazyflow.sim.data import SimData
+    from crazyflow.sim.data import Data
 
 
 @pytest.mark.unit
@@ -22,16 +22,16 @@ def test_functional_resets():
     sim = Sim()
     data, default_data = sim.build_data(), sim.build_default_data()
     reset_fn = sim.build_reset_fn()
-    data = data.replace(states=data.states.replace(pos=jnp.ones_like(data.states.pos)))
+    data = data.replace(drones=data.drones.replace(pos=jnp.ones_like(data.drones.pos)))
     sim.data = data
     # Test types
     assert callable(reset_fn), "reset_fn must be a pure function"
     assert not hasattr(reset_fn, "__self__"), "reset_fn must not be a bound method"
     # Test the reset runs as expected
     data_reset = reset_fn(data, default_data, None)
-    assert jnp.all(data_reset.states.pos == 0), "reset_fn did not reset positions to zero"
+    assert jnp.all(data_reset.drones.pos == 0), "reset_fn did not reset positions to zero"
     data_reset = reset_fn(data, default_data, jnp.array([True] * sim.n_worlds))
-    assert jnp.all(data_reset.states.pos == 0), "reset_fn did not reset positions to zero with mask"
+    assert jnp.all(data_reset.drones.pos == 0), "reset_fn did not reset positions to zero with mask"
 
 
 @pytest.mark.unit
@@ -39,14 +39,14 @@ def test_functional_steps():
     """Test that the functional API works as expected for steps."""
     sim = Sim()
     data = sim.build_data()
-    data = data.replace(states=data.states.replace(pos=jnp.ones_like(data.states.pos)))
+    data = data.replace(drones=data.drones.replace(pos=jnp.ones_like(data.drones.pos)))
     step_fn = sim.build_step_fn()
     # Test types
     assert callable(step_fn), "step_fn must be a pure function"
     assert not hasattr(step_fn, "__self__"), "step_fn must not be a bound method"
     # Test the step function runs as expected
     data_step = step_fn(data, 5)
-    assert jnp.all(data_step.states.pos[..., 2] < 1), "step_fn did not step correctly"
+    assert jnp.all(data_step.drones.pos[..., 2] < 1), "step_fn did not step correctly"
 
 
 @pytest.mark.unit
@@ -90,7 +90,7 @@ def test_functional_attitude_control(attitude_freq: int):
     # Check if we can apply inside of jax jit which does not permit device tracking. See
     # https://github.com/jax-ml/jax/issues/26000 for more context.
     @jax.jit
-    def apply_control(data: SimData, cmd: Array) -> SimData:
+    def apply_control(data: Data, cmd: Array) -> Data:
         return F.attitude_control(data, cmd)
 
     jax.block_until_ready(apply_control(data, cmd))
@@ -149,7 +149,7 @@ def test_functional_state_control(state_freq: int):
             data = reset_fn(data, default_data, np.array([False, True]))
 
     @jax.jit
-    def apply_control(data: SimData, cmd: jnp.ndarray) -> SimData:
+    def apply_control(data: Data, cmd: jnp.ndarray) -> Data:
         return F.state_control(data, cmd)
 
     jax.block_until_ready(apply_control(data, cmd))

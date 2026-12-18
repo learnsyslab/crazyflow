@@ -62,10 +62,10 @@ def test_viewmats():
 def test_camera_intrinsics():
     sim = Sim()
     width, height = 320, 240
-    f, c = camera_intrinsics(sim.mj_model, 0, (width, height))
-    fov_y = np.deg2rad(sim.mj_model.cam_fovy[0])
+    fovy = sim.scene.camera_fovy[0]
+    f, c = camera_intrinsics(fovy, (width, height))
     assert np.isclose(f[0], f[1]), "Pixels must be square"
-    assert np.isclose(f[1], height / 2 / np.tan(fov_y / 2))
+    assert np.isclose(f[1], height / 2 / np.tan(fovy / 2))
     assert c == (width / 2, height / 2)
 
 

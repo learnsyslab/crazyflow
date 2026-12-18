@@ -22,12 +22,12 @@ from numpy.typing import NDArray
 import crazyflow.sim.functional as F
 from crazyflow.control import Control
 from crazyflow.sim import Sim
-from crazyflow.sim.data import SimData
+from crazyflow.sim.data import Data
 from crazyflow.sim.pipeline import remove_fn, replace_fn
 from crazyflow.sim.sim import rotor_vel_limits
 
 
-def clip_rotor_vel_cmd_nonblocking(data: SimData, lower: float, upper: float) -> SimData:
+def clip_rotor_vel_cmd_nonblocking(data: Data, lower: float, upper: float) -> Data:
     # Straight-through estimator: x + stop_gradient(clip(x) - x) evaluates to clip(x) in the
     # forward pass, while its derivative w.r.t. x is 1 in the backward pass
     cmd = data.controls.rotor_vel
@@ -41,11 +41,11 @@ def rollout(sim: Sim, cmds: NDArray) -> tuple[NDArray, NDArray]:
     # The command only enters the acceleration through the rotor state of the *next* step, so we
     # measure the acceleration with a one-step lookahead while the outer loop advances by a single
     # step per command
-    def acc_z(cmd: jax.Array, data: SimData) -> tuple[jax.Array, SimData]:
+    def acc_z(cmd: jax.Array, data: Data) -> tuple[jax.Array, Data]:
         data = F.rotor_vel_control(data, jnp.full((1, 1, 4), cmd))
         data = step_fn(data, 1)
         lookahead = step_fn(data, 1)
-        acc = (lookahead.states.vel[0, 0, 2] - data.states.vel[0, 0, 2]) * sim.freq
+        acc = (lookahead.drones.vel[0, 0, 2] - data.drones.vel[0, 0, 2]) * sim.freq
         return acc, data
 
     grad_fn = jax.jit(jax.value_and_grad(acc_z, has_aux=True))
@@ -53,7 +53,7 @@ def rollout(sim: Sim, cmds: NDArray) -> tuple[NDArray, NDArray]:
     data, rotor_vel, grads = sim.data, [], []
     for cmd in cmds:
         (_, data), grad = grad_fn(jnp.float32(cmd), data)
-        rotor_vel.append(data.states.rotor_vel[0, 0, 0])
+        rotor_vel.append(data.drones.rotor_vel[0, 0, 0])
         grads.append(grad)
     return np.array(rotor_vel), np.array(grads)
 
@@ -64,7 +64,7 @@ def main(plot: bool = False):
     # Start in the air so that the drone never reaches the floor, where the floor clipping would
     # zero the velocity and kill the gradients (see gradient.py)
     sim.data = sim.data.replace(
-        states=sim.data.states.replace(pos=sim.data.states.pos.at[..., 2].set(2.0))
+        drones=sim.data.drones.replace(pos=sim.data.drones.pos.at[..., 2].set(2.0))
     )
 
     # Motor command (RPM): ramp up beyond the upper limit, hold, ramp back down to zero

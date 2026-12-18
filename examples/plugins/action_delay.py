@@ -21,7 +21,7 @@ from crazyflow.sim.pipeline import prepend_fn
 from crazyflow.sim.visualize import draw_points
 
 if TYPE_CHECKING:
-    from crazyflow.sim.data import SimData
+    from crazyflow.sim.data import Data
 
 
 def trajectory(t: float) -> np.ndarray:
@@ -31,7 +31,7 @@ def trajectory(t: float) -> np.ndarray:
     return cmd
 
 
-def action_delay(data: SimData) -> SimData:
+def action_delay(data: Data) -> Data:
     """Delay state control actions."""
     queued_actions = data.plugins["queued_actions"]
     next_action = queued_actions[0]
@@ -57,7 +57,7 @@ def main():
         sim.step(sim.freq // sim.control_freq)
         if ((i * fps) % sim.control_freq) < fps:
             sim.render(camera="0:track_cam")
-        states.append(sim.data.states.pos[0, 0])
+        states.append(sim.data.drones.pos[0, 0])
 
     # Delay settings
     delay: float = 0.03  # seconds
@@ -83,7 +83,7 @@ def main():
         if ((i * fps) % sim.control_freq) < fps:
             draw_points(sim, states[i], size=0.02)
             sim.render()
-        delayed_states.append(sim.data.states.pos[0, 0])
+        delayed_states.append(sim.data.drones.pos[0, 0])
 
     position_differences = jnp.linalg.norm(jnp.array(states) - jnp.array(delayed_states), axis=-1)
     print(f"Mean position difference: {jnp.mean(position_differences) * 100:.2f}cm")

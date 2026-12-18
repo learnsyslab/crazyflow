@@ -31,7 +31,7 @@ def main():
         [[0.85, 0.0, 0.5], [2.15, 0.0, 0.5], [1.5, 0.5, 0.5], [1.5, 0.5, 0.5], [1.5, -0.5, 0.0]]
     )
     sim.data = sim.data.replace(
-        states=sim.data.states.replace(pos=pos[None]), core=sim.data.core.replace(mjx_synced=False)
+        drones=sim.data.drones.replace(pos=pos[None]), core=sim.data.core.replace(mjx_synced=False)
     )
 
     body1, body2, touching = sim.contact_bodies()

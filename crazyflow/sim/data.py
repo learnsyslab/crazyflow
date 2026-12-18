@@ -24,7 +24,7 @@ from crazyflow.utils import CORE_NDIM_KEY
 
 
 @dataclass
-class SimState:
+class Drones:
     pos: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 3)
     """Position of the drone's center of mass."""
     quat: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 4)
@@ -41,12 +41,12 @@ class SimState:
     """Motor forces along body frame z axis."""
 
     @staticmethod
-    def create(n_worlds: int, n_drones: int, device: Device) -> SimState:
-        """Create a default set of states for the simulation."""
-        # Each field needs a buffer of its own so that SimData can be donated to XLA
+    def create(n_worlds: int, n_drones: int, device: Device) -> Drones:
+        """Create the default drone state."""
+        # Each field needs a buffer of its own so that Data can be donated to XLA
         zeros_3d = jnp.zeros((n_worlds, n_drones, 3), device=device)
         zeros_4d = jnp.zeros((n_worlds, n_drones, 4), device=device)
-        return SimState(
+        return Drones(
             pos=zeros_3d.copy(),
             quat=zeros_4d.at[..., -1].set(1.0),
             vel=zeros_3d.copy(),
@@ -58,7 +58,35 @@ class SimState:
 
 
 @dataclass
-class SimStateDeriv:
+class Objects:
+    pos: Array = field(metadata={CORE_NDIM_KEY: 2})  # (O, 3)
+    """Object positions in the world frame."""
+    quat: Array = field(metadata={CORE_NDIM_KEY: 2})  # (O, 4)
+    """Object quaternions in the world frame."""
+
+
+@dataclass
+class Geoms:
+    size: Array = field(metadata={CORE_NDIM_KEY: 2})  # (G, 3)
+    """Radius, half length or half extents, depending on the shape."""
+    pos: Array = field(metadata={CORE_NDIM_KEY: 2})  # (G, 3)
+    """Geom positions in the frame of their root."""
+    quat: Array = field(metadata={CORE_NDIM_KEY: 2})  # (G, 4)
+    """Geom quaternions in the frame of their root."""
+    rgba: Array = field(metadata={CORE_NDIM_KEY: 2})  # (G, 4)
+    """Geom colors."""
+
+
+@dataclass
+class Cameras:
+    pos: Array = field(metadata={CORE_NDIM_KEY: 2})  # (C, 3)
+    """Camera positions in the frame of their root."""
+    quat: Array = field(metadata={CORE_NDIM_KEY: 2})  # (C, 4)
+    """Camera quaternions in the frame of their root. Cameras look along -z with +y up."""
+
+
+@dataclass
+class Derivatives:
     vel: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 3)
     """Derivative of the position of the drone's center of mass."""
     ang_vel: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, M, 3)
@@ -71,11 +99,11 @@ class SimStateDeriv:
     """Derivative of the rotor velocity."""
 
     @staticmethod
-    def create(n_worlds: int, n_drones: int, device: Device) -> SimStateDeriv:
+    def create(n_worlds: int, n_drones: int, device: Device) -> Derivatives:
         """Create a default set of state derivatives for the simulation."""
         zeros_3d = jnp.zeros((n_worlds, n_drones, 3), device=device)
         zeros_4d = jnp.zeros((n_worlds, n_drones, 4), device=device)
-        return SimStateDeriv(
+        return Derivatives(
             vel=zeros_3d.copy(),
             ang_vel=zeros_3d.copy(),
             acc=zeros_3d.copy(),
@@ -105,7 +133,7 @@ class ControlData(typing.Protocol):
 
 
 @dataclass
-class SimControls:
+class Controls:
     mode: Control = field(pytree_node=False)
     """Control mode of the simulation."""
     state: ControlData | None
@@ -130,7 +158,7 @@ class SimControls:
         body_rate_freq: int | None,
         force_torque_freq: int | None,
         device: Device,
-    ) -> SimControls:
+    ) -> Controls:
         """Create a default set of controls for the simulation."""
         rotor_vel = jnp.zeros((n_worlds, n_drones, 4), device=device)
         match control:
@@ -142,7 +170,7 @@ class SimControls:
                 force_torque = MellingerForceTorqueData.create(
                     n_worlds, n_drones, force_torque_freq, drone, device
                 )
-                return SimControls(
+                return Controls(
                     mode=control,
                     state=state,
                     attitude=attitude,
@@ -157,7 +185,7 @@ class SimControls:
                 force_torque = MellingerForceTorqueData.create(
                     n_worlds, n_drones, force_torque_freq, drone, device
                 )
-                return SimControls(
+                return Controls(
                     mode=control,
                     state=None,
                     attitude=attitude,
@@ -172,7 +200,7 @@ class SimControls:
                 force_torque = MellingerForceTorqueData.create(
                     n_worlds, n_drones, force_torque_freq, drone, device
                 )
-                return SimControls(
+                return Controls(
                     mode=control,
                     state=None,
                     attitude=None,
@@ -184,7 +212,7 @@ class SimControls:
                 force_torque = MellingerForceTorqueData.create(
                     n_worlds, n_drones, force_torque_freq, drone, device
                 )
-                return SimControls(
+                return Controls(
                     mode=control,
                     state=None,
                     attitude=None,
@@ -193,7 +221,7 @@ class SimControls:
                     rotor_vel=rotor_vel,
                 )
             case Control.rotor_vel:
-                return SimControls(
+                return Controls(
                     mode=control,
                     state=None,
                     attitude=None,
@@ -205,7 +233,7 @@ class SimControls:
                 raise ValueError(f"Control mode {control} not implemented")
 
 
-class SimParams(typing.Protocol):
+class Params(typing.Protocol):
     mass: Array  # (1,)
     """Mass of the drone."""
     gravity_vec: Array  # (3,)
@@ -216,7 +244,7 @@ class SimParams(typing.Protocol):
     """Inverse of the inertia matrix of the drone."""
 
     @staticmethod
-    def create(dynamics: Dynamics, drone: str, device: Device) -> SimParams:
+    def create(dynamics: Dynamics, drone: str, device: Device) -> Params:
         """Create the default parameters for the simulation."""
         match dynamics:
             case Dynamics.first_principles:
@@ -232,7 +260,7 @@ class SimParams(typing.Protocol):
 
 
 @dataclass
-class SimCore:
+class Core:
     freq: int = field(pytree_node=False)
     """Frequency of the simulation."""
     steps: Array = field(metadata={CORE_NDIM_KEY: 1})  # (N, 1)
@@ -243,6 +271,8 @@ class SimCore:
     """Number of drones in the simulation."""
     drone_mocap_ids: Array = field(metadata={CORE_NDIM_KEY: 1})  # (M,)
     """MuJoCo mocap IDs of the drone bodies."""
+    object_mocap_ids: Array = field(metadata={CORE_NDIM_KEY: 1})  # (O,)
+    """MuJoCo mocap IDs of the object bodies."""
     rng_key: Array = field(metadata={CORE_NDIM_KEY: 0})  # ()
     """Random number generator key for the simulation."""
     mjx_synced: Array = field(metadata={CORE_NDIM_KEY: 0})  # ()
@@ -254,34 +284,42 @@ class SimCore:
         n_worlds: int,
         n_drones: int,
         drone_mocap_ids: Array,
+        object_mocap_ids: Array,
         rng_key: int | Array,
         device: Device,
-    ) -> SimCore:
+    ) -> Core:
         """Create a default set of core simulation parameters."""
         steps = jnp.zeros((n_worlds, 1), dtype=jnp.int32, device=device)
         if isinstance(rng_key, int):  # Only convert to an PRNG key if its not already one
             rng_key = jax.random.key(rng_key)
         rng_key = jax.device_put(rng_key, device)
-        return SimCore(
+        return Core(
             freq=freq,
             steps=steps,
             n_worlds=n_worlds,
             n_drones=n_drones,
             drone_mocap_ids=jnp.array(drone_mocap_ids, dtype=jnp.int32, device=device),
+            object_mocap_ids=jnp.array(object_mocap_ids, dtype=jnp.int32, device=device),
             rng_key=rng_key,
             mjx_synced=jnp.array(False, dtype=jnp.bool_, device=device),
         )
 
 
 @dataclass
-class SimData:
-    states: SimState
-    """State of the simulation."""
-    controls: SimControls
+class Data:
+    drones: Drones
+    """State of the drones."""
+    objects: Objects
+    """Poses of objects without dynamics."""
+    geoms: Geoms
+    """Sizes, poses and colors of the geoms."""
+    cameras: Cameras
+    """Poses of the cameras."""
+    controls: Controls
     """Drone controller data."""
-    params: SimParams
+    params: Params
     """Drone parameters."""
-    core: SimCore
+    core: Core
     """Core parameters of the simulation."""
     plugins: dict[str, Any] = field(default_factory=dict)
     """Arbitrary data for plugins to store state in the simulation.

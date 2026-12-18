@@ -30,7 +30,7 @@ from crazyflow.utils import CORE_NDIM_KEY
 if TYPE_CHECKING:
     from jax import Array, Device
 
-    from crazyflow.sim.data import SimData, SimStateDeriv
+    from crazyflow.sim.data import Data, Derivatives
 
 ACCEL_STD = 0.03  # m/s^2
 GYRO_STD = 0.0025  # rad/s
@@ -87,7 +87,7 @@ class IMUData:
         )
 
 
-def simulate_imu(data: SimData, deriv_fn: Callable[[SimData], SimStateDeriv]) -> SimData:
+def simulate_imu(data: Data, deriv_fn: Callable[[Data], Derivatives]) -> Data:
     """Sample the IMU at the current state."""
     imu: IMUData = data.plugins["imu"]
     key, accel_key, gyro_key, accel_walk_key, gyro_walk_key = jax.random.split(data.core.rng_key, 5)
@@ -98,9 +98,9 @@ def simulate_imu(data: SimData, deriv_fn: Callable[[SimData], SimStateDeriv]) ->
     gyro_bias = imu.gyro_bias + gyro_walk * sqrt_dt
     # Accelerometers measure the specific force in the body frame, f_b = R_wb^T (a_w - g_w)
     acc = deriv_fn(data).acc
-    accel = R.from_quat(data.states.quat).apply(acc - data.params.gravity_vec, inverse=True)
+    accel = R.from_quat(data.drones.quat).apply(acc - data.params.gravity_vec, inverse=True)
     accel = accel + accel_bias + jax.random.normal(accel_key, acc.shape) * imu.accel_std
-    gyro = data.states.ang_vel + gyro_bias + jax.random.normal(gyro_key, acc.shape) * imu.gyro_std
+    gyro = data.drones.ang_vel + gyro_bias + jax.random.normal(gyro_key, acc.shape) * imu.gyro_std
     imu = imu.replace(accel=accel, gyro=gyro, accel_bias=accel_bias, gyro_bias=gyro_bias)
     return data.replace(plugins=data.plugins | {"imu": imu}, core=data.core.replace(rng_key=key))
 
@@ -141,7 +141,7 @@ def trajectory(t: float) -> np.ndarray:
 
 def main(plot: bool = False):
     sim = Sim(control="state")
-    states = sim.data.states.replace(pos=trajectory(0.0)[..., :3])
+    drones = sim.data.drones.replace(pos=trajectory(0.0)[..., :3])
     add_imu(sim)
     imu: IMUData = sim.data.plugins["imu"]
     key, bias_key = jax.random.split(sim.data.core.rng_key)
@@ -149,7 +149,7 @@ def main(plot: bool = False):
         bias_key, imu.gyro_bias.shape, minval=-GYRO_BIAS_MAX, maxval=GYRO_BIAS_MAX
     )
     sim.data = sim.data.replace(
-        states=states,
+        drones=drones,
         plugins=sim.data.plugins | {"imu": imu.replace(gyro_bias=bias)},
         core=sim.data.core.replace(rng_key=key),
     )
@@ -160,9 +160,9 @@ def main(plot: bool = False):
     for i in range(int(DURATION * sim.control_freq)):
         sim.state_control(trajectory(i / sim.control_freq))
         sim.step(sim.freq // sim.control_freq)
-        log["vel"].append(sim.data.states.vel[0, 0])
-        log["quat"].append(sim.data.states.quat[0, 0])
-        log["ang_vel"].append(sim.data.states.ang_vel[0, 0])
+        log["vel"].append(sim.data.drones.vel[0, 0])
+        log["quat"].append(sim.data.drones.quat[0, 0])
+        log["ang_vel"].append(sim.data.drones.ang_vel[0, 0])
         log["accel"].append(sim.data.plugins["imu"].accel[0, 0])
         log["gyro"].append(sim.data.plugins["imu"].gyro[0, 0])
     sim.close()

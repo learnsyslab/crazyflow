@@ -24,14 +24,12 @@ import warp as wp
 from flax.struct import dataclass, field
 from splax.viewer import Viewer
 
-from crazyflow.sim.sim import requires_mujoco_sync
 from crazyflow.utils import CORE_NDIM_KEY
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from jax import Array
-    from numpy.typing import NDArray
 
     from crazyflow.sim.sim import Sim
 
@@ -154,19 +152,11 @@ class SplatViewer:
         """
         if self._n_drones == 0:
             return
-        pos, quat = self._drone_mocap_poses(sim, world)
+        pos = np.asarray(sim.data.drones.pos[world])
+        quat = np.roll(sim.data.drones.quat[world], 1, axis=-1)  # The viewer expects wxyz
         for i in range(self._n_drones):
             self.viewer.update_pose(f"{i}:drone", pos[i], quat[i])
 
     def close(self):
         """Shut down the web server."""
         self.viewer.close()
-
-    @staticmethod
-    @requires_mujoco_sync
-    def _drone_mocap_poses(sim: Sim, world: int) -> tuple[NDArray, NDArray]:
-        """Drone mocap positions and wxyz quaternions of one world, synced with the MuJoCo data."""
-        ids = sim.data.core.drone_mocap_ids
-        pos = np.asarray(sim.mjx_data.mocap_pos[world, ids])
-        quat = np.asarray(sim.mjx_data.mocap_quat[world, ids])  # MuJoCo quats are already wxyz
-        return pos, quat

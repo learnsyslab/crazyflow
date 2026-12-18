@@ -41,14 +41,14 @@ from crazyflow.sim.splat import attach_splats
 if TYPE_CHECKING:
     from jax import Array
 
-    from crazyflow.sim.data import SimData
+    from crazyflow.sim.data import Data
 
 ASSETS_URL = "https://huggingface.co/datasets/amacati/splats/resolve/main"
 
 
 def build_rollout(
     sim: Sim, resolution: tuple[int, int], n_frames: int, steps_per_frame: int
-) -> Callable[[SimData], Array]:
+) -> Callable[[Data], Array]:
     """Build a jitted rollout that steps the sim and renders one image per frame.
 
     Each frame advances the simulation, rasterizes the splats from the first drone's camera for
@@ -60,8 +60,8 @@ def build_rollout(
     render = build_render_splat_fn(sim, drones=0, resolution=resolution)
 
     @jax.jit
-    def rollout(data: SimData) -> Array:
-        def frame(data: SimData, _: None) -> tuple[SimData, Array]:
+    def rollout(data: Data) -> Array:
+        def frame(data: Data, _: None) -> tuple[Data, Array]:
             data = step_fn(data, n_steps=steps_per_frame)
             return data, render(data).sum()
 

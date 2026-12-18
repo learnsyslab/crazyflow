@@ -13,21 +13,19 @@ from typing import TYPE_CHECKING
 
 import jax
 import jax.numpy as jnp
-import mujoco
 import numpy as np
 import splax
 from scipy.spatial.transform import Rotation as R
 
-from crazyflow.sim.sim import sync_sim2mjx
+from crazyflow.sim.scene import world_poses
 from crazyflow.sim.splat import SPLATS_KEY, requires_splats
 
 if TYPE_CHECKING:
     from typing import Callable, Sequence
 
     from jax import Array
-    from mujoco.mjx import Data, Model
 
-    from crazyflow.sim.data import SimData
+    from crazyflow.sim.data import Data
     from crazyflow.sim.sim import Sim
 
 
@@ -58,13 +56,14 @@ def render_splat_rgb(
     """
     _warn_if_cpu(sim)
     drone_ids = _resolve_drones(sim, drones)
-    camera_ids = tuple(_camera_id(sim.mj_model, camera, d) for d in drone_ids)
-    f, c = camera_intrinsics(sim.mj_model, camera_ids[0], resolution)
+    cam_ids = tuple(sim.scene.camera_names.index(f"{d}:{camera}") for d in drone_ids)
+    fovy = np.unique(sim.scene.camera_fovy[list(cam_ids)])
+    assert fovy.size == 1, "All rendered cameras must share one field of view"
+    f, c = camera_intrinsics(fovy.item(), resolution)
     return _render(
         sim.data,
-        sim.mjx_data,
-        sim.mjx_model,
-        camera_ids=camera_ids,
+        cam_ids=cam_ids,
+        cam_root_ids=tuple(sim.scene.camera_root_ids[i] for i in cam_ids),
         img_shape=(resolution[1], resolution[0]),
         f=f,
         c=c,
@@ -106,13 +105,14 @@ def render_splat_rgbd(
     """
     _warn_if_cpu(sim)
     drone_ids = _resolve_drones(sim, drones)
-    camera_ids = tuple(_camera_id(sim.mj_model, camera, d) for d in drone_ids)
-    f, c = camera_intrinsics(sim.mj_model, camera_ids[0], resolution)
+    cam_ids = tuple(sim.scene.camera_names.index(f"{d}:{camera}") for d in drone_ids)
+    fovy = np.unique(sim.scene.camera_fovy[list(cam_ids)])
+    assert fovy.size == 1, "All rendered cameras must share one field of view"
+    f, c = camera_intrinsics(fovy.item(), resolution)
     return _render(
         sim.data,
-        sim.mjx_data,
-        sim.mjx_model,
-        camera_ids=camera_ids,
+        cam_ids=cam_ids,
+        cam_root_ids=tuple(sim.scene.camera_root_ids[i] for i in cam_ids),
         img_shape=(resolution[1], resolution[0]),
         f=f,
         c=c,
@@ -141,15 +141,6 @@ def _warn_if_cpu(sim: Sim):
         )
 
 
-def _camera_id(mj_model: mujoco.MjModel, camera: str, drone: int) -> int:
-    """Camera index of a drone for the given camera name."""
-    name = f"{drone}:{camera}"
-    camera_id = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_CAMERA, name)
-    if camera_id < 0:
-        raise ValueError(f"Camera '{name}' not found in the model")
-    return camera_id
-
-
 @requires_splats
 def build_render_splat_fn(
     sim: Sim,
@@ -158,7 +149,7 @@ def build_render_splat_fn(
     background: tuple[float, float, float] = (1.0, 1.0, 1.0),
     exclude_self: bool = False,
     camera: str = "fpv_cam",
-) -> Callable[[SimData], Array]:
+) -> Callable[[Data], Array]:
     """Build a splat renderer function for a given drone selection, camera, and resolution.
 
     We bake all arguments into the function to avoid the overhead of flattening static arguments,
@@ -166,14 +157,15 @@ def build_render_splat_fn(
     """
     _warn_if_cpu(sim)
     drone_ids = _resolve_drones(sim, drones)
-    cameras_ids = tuple(_camera_id(sim.mj_model, camera, d) for d in drone_ids)
-    f, c = camera_intrinsics(sim.mj_model, cameras_ids[0], resolution)
+    cam_ids = tuple(sim.scene.camera_names.index(f"{d}:{camera}") for d in drone_ids)
+    fovy = np.unique(sim.scene.camera_fovy[list(cam_ids)])
+    assert fovy.size == 1, "All rendered cameras must share one field of view"
+    f, c = camera_intrinsics(fovy.item(), resolution)
     return jax.jit(
         partial(
             _render,
-            mjx_data=sim.mjx_data,
-            mjx_model=sim.mjx_model,
-            camera_ids=cameras_ids,
+            cam_ids=cam_ids,
+            cam_root_ids=tuple(sim.scene.camera_root_ids[i] for i in cam_ids),
             img_shape=(resolution[1], resolution[0]),
             f=f,
             c=c,
@@ -193,23 +185,22 @@ def build_render_splat_rgbd_fn(
     max_range: float = 10.0,
     exclude_self: bool = False,
     camera: str = "fpv_cam",
-) -> Callable[[SimData], Array]:
+) -> Callable[[Data], Array]:
     """Build a splat RGB-D renderer for a drone selection, camera, and resolution.
 
     Mirrors [build_render_splat_fn][crazyflow.sim.sensors.splat.build_render_splat_fn].
     """
     _warn_if_cpu(sim)
     drone_ids = _resolve_drones(sim, drones)
-    camera_ids = tuple(_camera_id(sim.mj_model, camera, d) for d in drone_ids)
-    f, c = camera_intrinsics(sim.mj_model, camera_ids[0], resolution)
-    # The outer jit turns the MuJoCo model and data into baked-in constants rather than arguments
-    # flattened on every call, which otherwise dominates the runtime of a single render.
+    cam_ids = tuple(sim.scene.camera_names.index(f"{d}:{camera}") for d in drone_ids)
+    fovy = np.unique(sim.scene.camera_fovy[list(cam_ids)])
+    assert fovy.size == 1, "All rendered cameras must share one field of view"
+    f, c = camera_intrinsics(fovy.item(), resolution)
     return jax.jit(
         partial(
             _render,
-            mjx_data=sim.mjx_data,
-            mjx_model=sim.mjx_model,
-            camera_ids=camera_ids,
+            cam_ids=cam_ids,
+            cam_root_ids=tuple(sim.scene.camera_root_ids[i] for i in cam_ids),
             img_shape=(resolution[1], resolution[0]),
             f=f,
             c=c,
@@ -249,21 +240,19 @@ def _homogeneous(rot: Array, trans: Array) -> Array:
 
 
 def camera_intrinsics(
-    mj_model: mujoco.MjModel, camera_id: int, resolution: tuple[int, int]
+    fovy: float, resolution: tuple[int, int]
 ) -> tuple[tuple[float, float], tuple[float, float]]:
-    """Pinhole intrinsics of a model camera for a given image resolution.
+    """Pinhole intrinsics of a camera for a given image resolution.
 
     Args:
-        mj_model: MuJoCo model containing the camera.
-        camera_id: Camera index.
+        fovy: Vertical field of view in rad.
         resolution: Image resolution as (width, height).
 
     Returns:
         Focal lengths (fx, fy) and principal point (cx, cy) in pixels.
     """
     width, height = resolution
-    fov_y = np.deg2rad(mj_model.cam_fovy[camera_id])
-    focal = float(height / (2.0 * np.tan(fov_y / 2.0)))
+    focal = float(height / (2.0 * np.tan(fovy / 2.0)))
     return (focal, focal), (width / 2.0, height / 2.0)
 
 
@@ -293,7 +282,8 @@ def _camera_transforms(
 
 @jax.jit(
     static_argnames=(
-        "camera_ids",
+        "cam_ids",
+        "cam_root_ids",
         "img_shape",
         "f",
         "c",
@@ -305,10 +295,9 @@ def _camera_transforms(
     )
 )
 def _render(
-    data: SimData,
-    mjx_data: Data,
-    mjx_model: Model,
-    camera_ids: tuple[int, ...],
+    data: Data,
+    cam_ids: tuple[int, ...],
+    cam_root_ids: tuple[int, ...],
     img_shape: tuple[int, int],
     f: tuple[float, float],
     c: tuple[float, float],
@@ -322,9 +311,8 @@ def _render(
 
     Args:
         data: Simulation data holding the drone states and the attached splats.
-        mjx_data: MuJoCo data the camera kinematics are computed from.
-        mjx_model: MuJoCo model the camera kinematics are computed from.
-        camera_ids: Model camera index rendered for each selected drone.
+        cam_ids: Indices of the rendered cameras.
+        cam_root_ids: Root of each rendered camera.
         img_shape: Image size as (height, width).
         f: Focal lengths in pixels.
         c: Principal point in pixels.
@@ -337,16 +325,14 @@ def _render(
     Returns:
         Images of shape (n_worlds, n_cams, height, width, 3), one channel deeper with ``depth``.
     """
-    _, mjx_data = sync_sim2mjx(data, mjx_data, mjx_model)  # We need the current camera poses
     splats = data.plugins[SPLATS_KEY]
     slices = splats.slices
+    cameras = data.cameras
+    pos, quat = world_poses(
+        data, cam_root_ids, cameras.pos[..., cam_ids, :], cameras.quat[..., cam_ids, :]
+    )
     vm, tfs, cam_axis = _camera_transforms(
-        mjx_data.cam_xpos[:, camera_ids],
-        mjx_data.cam_xmat[:, camera_ids],
-        data.states.pos,
-        data.states.quat,
-        slices,
-        exclude,
+        pos, R.from_quat(quat).as_matrix(), data.drones.pos, data.drones.quat, slices, exclude
     )
     render = partial(
         splax.render,

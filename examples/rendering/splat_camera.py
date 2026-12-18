@@ -59,9 +59,9 @@ def main(plot: bool = False):
     x, y, z = RADIUS * np.cos(angle), RADIUS * np.sin(angle), np.full_like(angle, HEIGHT)
     pos = np.stack([x, y, z], axis=-1)
     quat = R.from_euler("z", (angle + np.pi)[:, None]).as_quat()
-    states = sim.data.states.replace(pos=sim.data.states.pos.at[...].set(pos))
-    states = states.replace(quat=sim.data.states.quat.at[...].set(quat))
-    sim.data = sim.data.replace(states=states)
+    drones = sim.data.drones.replace(pos=sim.data.drones.pos.at[...].set(pos))
+    drones = drones.replace(quat=sim.data.drones.quat.at[...].set(quat))
+    sim.data = sim.data.replace(drones=drones)
 
     duration = 6
     fps = 50

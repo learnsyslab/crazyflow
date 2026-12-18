@@ -24,7 +24,7 @@ from crazyflow.control import Control
 from crazyflow.control.transform import motor_force2rotor_vel
 from crazyflow.dynamics import load_params
 from crazyflow.sim import Dynamics, Sim
-from crazyflow.sim.data import SimData
+from crazyflow.sim.data import Data
 from crazyflow.sim.visualize import draw_capsule, draw_line
 
 try:
@@ -88,12 +88,12 @@ def obstacle_grid() -> np.ndarray:
 
 
 def step_sim(
-    data: SimData,
+    data: Data,
     inputs: tuple[Array, dict[str, Array]],
-    step_fn: Callable[[SimData, int], SimData],
+    step_fn: Callable[[Data, int], Data],
     obstacles: Array,
     hover_thrust: Array,
-) -> tuple[SimData, tuple[Array, Array]]:
+) -> tuple[Data, tuple[Array, Array]]:
     """Apply one candidate input per world, advance all rollouts one step and compute the cost."""
     command, reference = inputs
     data = data.replace(
@@ -102,8 +102,8 @@ def step_sim(
         )
     )
     next_data = step_fn(data, 1)
-    pos = next_data.states.pos[:, 0]
-    vel = next_data.states.vel[:, 0]
+    pos = next_data.drones.pos[:, 0]
+    vel = next_data.drones.vel[:, 0]
     cmd = next_data.controls.attitude.staged_cmd[:, 0]
 
     # Tracking cost
@@ -123,28 +123,28 @@ def step_sim(
     obstacle_cost = 1_000.0 * jnp.sum(obstacle_hits, axis=-1)
     cost = track_cost + input_cost + obstacle_cost
 
-    return next_data, (cost, next_data.states.pos[:, 0])
+    return next_data, (cost, next_data.drones.pos[:, 0])
 
 
 def rollout_sim(
     obs: dict[str, Array],
     command: Array,
     reference: dict[str, Array],
-    rollout_data: SimData,
-    step_fn: Callable[[SimData, int], SimData],
+    rollout_data: Data,
+    step_fn: Callable[[Data, int], Data],
     obstacles: Array,
     hover_thrust: Array,
 ) -> tuple[Array, Array]:
     """Roll out control sequences from the current state (obs) and compute their costs."""
-    states = rollout_data.states.replace(
-        pos=rollout_data.states.pos.at[...].set(obs["pos"]),
-        quat=rollout_data.states.quat.at[...].set(obs["quat"]),
-        vel=rollout_data.states.vel.at[...].set(obs["vel"]),
-        ang_vel=rollout_data.states.ang_vel.at[...].set(obs["ang_vel"]),
+    drones = rollout_data.drones.replace(
+        pos=rollout_data.drones.pos.at[...].set(obs["pos"]),
+        quat=rollout_data.drones.quat.at[...].set(obs["quat"]),
+        vel=rollout_data.drones.vel.at[...].set(obs["vel"]),
+        ang_vel=rollout_data.drones.ang_vel.at[...].set(obs["ang_vel"]),
         # The reduced dynamics store collective thrust in its rotor_vel state.
-        rotor_vel=rollout_data.states.rotor_vel.at[...].set(obs["collective_thrust"]),
+        rotor_vel=rollout_data.drones.rotor_vel.at[...].set(obs["collective_thrust"]),
     )
-    data = rollout_data.replace(states=states)
+    data = rollout_data.replace(drones=drones)
     _, (costs, positions) = scan(
         partial(step_sim, step_fn=step_fn, obstacles=obstacles, hover_thrust=hover_thrust),
         data,
@@ -231,9 +231,9 @@ def main() -> None:
         np.full(4, hover_thrust_value / 4.0, dtype=np.float32), drone_params["rpm2thrust"]
     )
     sim.data = sim.data.replace(
-        states=sim.data.states.replace(
-            pos=sim.data.states.pos.at[0, 0].set(start_pos),
-            rotor_vel=sim.data.states.rotor_vel.at[0, 0].set(hover_rotor_vel),
+        drones=sim.data.drones.replace(
+            pos=sim.data.drones.pos.at[0, 0].set(start_pos),
+            rotor_vel=sim.data.drones.rotor_vel.at[0, 0].set(hover_rotor_vel),
         )
     )
 
@@ -294,10 +294,10 @@ def main() -> None:
     for step in range(int(DURATION * CTRL_FREQ)):
         t = step / CTRL_FREQ
         obs = {
-            "pos": sim.data.states.pos[0, 0],
-            "quat": sim.data.states.quat[0, 0],
-            "vel": sim.data.states.vel[0, 0],
-            "ang_vel": sim.data.states.ang_vel[0, 0],
+            "pos": sim.data.drones.pos[0, 0],
+            "quat": sim.data.drones.quat[0, 0],
+            "vel": sim.data.drones.vel[0, 0],
+            "ang_vel": sim.data.drones.ang_vel[0, 0],
             # Thrust is not observable and difficult to estimate, so use the thrust dynamics.
             "collective_thrust": thrust_estimate,
         }
@@ -307,7 +307,7 @@ def main() -> None:
         thrust_estimate += thrust_dyn_coef * (action[3] - thrust_estimate) / CTRL_FREQ
         sim.attitude_control(action[None, None])
         sim.step(sim.freq // CTRL_FREQ)
-        position_history.append(sim.data.states.pos[0, 0])
+        position_history.append(sim.data.drones.pos[0, 0])
 
         if RENDER and ((step * FPS) % CTRL_FREQ) < FPS:
             col_ref = np.array([0.0, 0.1, 1.0, 1.0])
