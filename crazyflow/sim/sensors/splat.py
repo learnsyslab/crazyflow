@@ -25,9 +25,9 @@ if TYPE_CHECKING:
     from typing import Callable, Sequence
 
     from jax import Array
-    from mujoco.mjx import Data, Model
+    from mujoco import mjx
 
-    from crazyflow.sim.data import SimData
+    from crazyflow.sim.data import Data
     from crazyflow.sim.sim import Sim
 
 
@@ -158,7 +158,7 @@ def build_render_splat_fn(
     background: tuple[float, float, float] = (1.0, 1.0, 1.0),
     exclude_self: bool = False,
     camera: str = "fpv_cam",
-) -> Callable[[SimData], Array]:
+) -> Callable[[Data], Array]:
     """Build a splat renderer function for a given drone selection, camera, and resolution.
 
     We bake all arguments into the function to avoid the overhead of flattening static arguments,
@@ -193,7 +193,7 @@ def build_render_splat_rgbd_fn(
     max_range: float = 10.0,
     exclude_self: bool = False,
     camera: str = "fpv_cam",
-) -> Callable[[SimData], Array]:
+) -> Callable[[Data], Array]:
     """Build a splat RGB-D renderer for a drone selection, camera, and resolution.
 
     Mirrors [build_render_splat_fn][crazyflow.sim.sensors.splat.build_render_splat_fn].
@@ -305,9 +305,9 @@ def _camera_transforms(
     )
 )
 def _render(
-    data: SimData,
-    mjx_data: Data,
-    mjx_model: Model,
+    data: Data,
+    mjx_data: mjx.Data,
+    mjx_model: mjx.Model,
     camera_ids: tuple[int, ...],
     img_shape: tuple[int, int],
     f: tuple[float, float],
@@ -343,8 +343,8 @@ def _render(
     vm, tfs, cam_axis = _camera_transforms(
         mjx_data.cam_xpos[:, camera_ids],
         mjx_data.cam_xmat[:, camera_ids],
-        data.states.pos,
-        data.states.quat,
+        data.drones.pos,
+        data.drones.quat,
         slices,
         exclude,
     )

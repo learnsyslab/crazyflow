@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 
 from crazyflow.control import Control
 from crazyflow.sim import Dynamics, Sim
-from crazyflow.sim.data import SimData
+from crazyflow.sim.data import Data
 
 
 def main():
@@ -24,15 +24,15 @@ def main():
     # thus start in the air to avoid zero gradients. Alternatively, we could also remove the floor
     # clipping function
     sim.data = sim.data.replace(
-        states=sim.data.states.replace(pos=sim.data.states.pos.at[..., 2].set(0.5))
+        drones=sim.data.drones.replace(pos=sim.data.drones.pos.at[..., 2].set(0.5))
     )
 
-    def step(cmd: NDArray, data: SimData) -> jax.Array:
+    def step(cmd: NDArray, data: Data) -> jax.Array:
         data = data.replace(
             controls=data.controls.replace(attitude=data.controls.attitude.replace(staged_cmd=cmd))
         )
         data = sim_step(data, 10)
-        return (data.states.pos[0, 0, 2] - 1.0) ** 2  # Quadratic cost to reach 1m height
+        return (data.drones.pos[0, 0, 2] - 1.0) ** 2  # Quadratic cost to reach 1m height
 
     step_grad = jax.jit(jax.grad(step))
 

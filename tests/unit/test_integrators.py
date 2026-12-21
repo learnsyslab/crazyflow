@@ -18,8 +18,8 @@ def test_integrators_close_to_default(dynamics: Dynamics, integrator: Integrator
     default_sim = Sim(dynamics=dynamics, device=device)
     for s in (sim, default_sim):
         # Spawn the drone in the air to induce motion during the steps
-        states = s.data.states.replace(pos=s.data.states.pos.at[..., 2].set(2.0))
-        s.data = s.data.replace(states=states)
+        drones = s.data.drones.replace(pos=s.data.drones.pos.at[..., 2].set(2.0))
+        s.data = s.data.replace(drones=drones)
     sim.step(2)
     default_sim.step(2)
 

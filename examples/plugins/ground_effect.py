@@ -23,7 +23,7 @@ from crazyflow.sim import Sim
 from crazyflow.sim.pipeline import insert_fn_before
 
 if TYPE_CHECKING:
-    from crazyflow.sim.data import SimData
+    from crazyflow.sim.data import Data
 
 
 # Parameters for cf21B_500
@@ -38,8 +38,8 @@ SETTLE_DURATION = 10.0  # s
 SAMPLE_DURATION = 0.2  # s
 
 
-def ground_effect_fn(data: SimData) -> SimData:
-    rpm = data.states.rotor_vel
+def ground_effect_fn(data: Data) -> Data:
+    rpm = data.drones.rotor_vel
     c, b, a = (
         data.params.rpm2thrust[..., 0],
         data.params.rpm2thrust[..., 1],
@@ -47,15 +47,15 @@ def ground_effect_fn(data: SimData) -> SimData:
     )
     nominal_thrust = jnp.sum(c + b * rpm + a * rpm**2, axis=-1)
 
-    height = jnp.maximum(data.states.pos[..., 2], MIN_HEIGHT)
+    height = jnp.maximum(data.drones.pos[..., 2], MIN_HEIGHT)
     gain = 1.0 / (1.0 - MU * (PROPELLER_DIAMETER / (8.0 * height)) ** 2)
     gain = jnp.minimum(gain, MAX_GAIN)
     extra_thrust = nominal_thrust * (gain - 1.0)
 
     # The force follows the body z thrust axis; ``states.force`` needs world coordinates.
-    body_force = jnp.zeros_like(data.states.pos).at[..., 2].set(extra_thrust)
-    ground_force = R.from_quat(data.states.quat).apply(body_force)
-    return data.replace(states=data.states.replace(force=ground_force))
+    body_force = jnp.zeros_like(data.drones.pos).at[..., 2].set(extra_thrust)
+    ground_force = R.from_quat(data.drones.quat).apply(body_force)
+    return data.replace(drones=data.drones.replace(force=ground_force))
 
 
 def measure_hover_points(
@@ -80,7 +80,7 @@ def measure_hover_points(
             sim.step(sim.freq // sim.control_freq)
 
             if step >= settle_steps:
-                height_samples.append(float(sim.data.states.pos[0, 0, 2]))
+                height_samples.append(float(sim.data.drones.pos[0, 0, 2]))
                 # This is the collective force command passed to the motor mixer.
                 thrust_samples.append(float(sim.data.controls.force_torque.cmd[0, 0, 0]))
             if render:
@@ -101,7 +101,7 @@ def main(plot: bool = False, render: bool = False) -> None:
     sim.build_step_fn()
 
     sim.data = sim.data.replace(
-        states=sim.data.states.replace(pos=jnp.array([[[0.0, 0.0, HOVER_HEIGHTS[0]]]]))
+        drones=sim.data.drones.replace(pos=jnp.array([[[0.0, 0.0, HOVER_HEIGHTS[0]]]]))
     )
 
     hover_heights, hover_thrusts = measure_hover_points(sim, HOVER_HEIGHTS, render=render)

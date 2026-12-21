@@ -31,7 +31,7 @@ from crazyflow.drones import Drone
 from crazyflow.dynamics import Dynamics
 from crazyflow.dynamics import load_params as load_dynamics_params
 from crazyflow.exception import ConfigError, NotInitializedError
-from crazyflow.sim.data import SimControls, SimCore, SimData, SimParams, SimState, SimStateDeriv
+from crazyflow.sim.data import Controls, Core, Data, Derivatives, Drones, Params
 from crazyflow.sim.dynamics import (
     first_principles_dynamics,
     so_rpy_dynamics,
@@ -47,18 +47,17 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from jax.sharding import Mesh
-    from mujoco.mjx import Data, Model
     from numpy.typing import NDArray
 
-Params = ParamSpec("Params")  # Represents arbitrary parameters
+P = ParamSpec("P")  # Represents arbitrary parameters
 Return = TypeVar("Return")  # Represents the return type
 
 
-def requires_mujoco_sync(fn: Callable[Params, Return]) -> Callable[Params, Return]:
+def requires_mujoco_sync(fn: Callable[P, Return]) -> Callable[P, Return]:
     """Decorator to ensure that the simulation data is synchronized with the MuJoCo mjx data."""
 
     @wraps(fn)
-    def wrapper(sim: Sim, *args: Any, **kwargs: Any) -> SimData:
+    def wrapper(sim: Sim, *args: Any, **kwargs: Any) -> Data:
         if not sim.data.core.mjx_synced:
             sim.data, sim.mjx_data = sync_sim2mjx(sim.data, sim.mjx_data, sim.mjx_model)
         return fn(sim, *args, **kwargs)
@@ -153,15 +152,15 @@ class Sim:
             self.data = self.init_data(*freqs, rng_key)
         else:
             self.data = build_sharded_data(partial(self.init_data, *freqs), rng_key, mesh)
-        self.default_data: SimData = self.build_default_data()
+        self.default_data: Data = self.build_default_data()
 
         # Build the simulation pipeline and overwrite the default _step implementation with it
-        self.reset_pipeline: OrderedDict[
-            str, Callable[[SimData, SimData, Array[bool] | None], SimData]
-        ] = OrderedDict()
+        self.reset_pipeline: OrderedDict[str, Callable[[Data, Data, Array[bool] | None], Data]] = (
+            OrderedDict()
+        )
         append_fn(self.reset_pipeline, reset)
 
-        self.step_pipeline: OrderedDict[str, Callable[[SimData], SimData]] = OrderedDict()
+        self.step_pipeline: OrderedDict[str, Callable[[Data], Data]] = OrderedDict()
         # The ``select_xxx_fn`` methods return functions, not the results of calling those
         # functions. They act as factories that produce building blocks for the construction of our
         # simulation pipeline.
@@ -314,7 +313,7 @@ class Sim:
         dt = max(time - self.mj_data.time, 0.0)  # Time jumps back on reset
         self.mj_data.time = time
         # Rotors spin opposite to the yaw torque they exert on the body
-        rpm = -self.data.states.rotor_vel * self.data.params.mixing_matrix[..., 2, :]
+        rpm = -self.data.drones.rotor_vel * self.data.params.mixing_matrix[..., 2, :]
         angle = np.asarray(rpm[world]) * 2 * np.pi / 60 * dt
         names = [f"{i}:prop{j}" for i in range(self.n_drones) for j in range(4)]
         ids = [self.mj_model.body(name).id for name in names]
@@ -328,7 +327,7 @@ class Sim:
         Args:
             seed: The seed for the JAX rng.
         """
-        self.data: SimData = seed_sim(self.data, seed, self.device)
+        self.data: Data = seed_sim(self.data, seed, self.device)
 
     def close(self):
         if self.viewer is not None:
@@ -386,7 +385,7 @@ class Sim:
         new_spec.copy_during_attach = True  # write-only, re-apply after from_string() drops it
         return new_spec
 
-    def build_mjx_model(self, spec: mujoco.MjSpec) -> tuple[Any, Any, Model, Data]:
+    def build_mjx_model(self, spec: mujoco.MjSpec) -> tuple[Any, Any, mjx.Model, mjx.Data]:
         """Build the MuJoCo model and data structures for the simulation."""
         mj_model = spec.compile()
         self._unweld_drones(mj_model)
@@ -413,7 +412,7 @@ class Sim:
             body_id = mj_model.body(f"{i}:{base}").id
             mj_model.body_weldid[body_id] = body_id  # Each drone becomes its own weld root
 
-    def build_step_fn(self) -> Callable[[SimData, int], SimData]:
+    def build_step_fn(self) -> Callable[[Data, int], Data]:
         """Setup the chain of functions that are called in Sim.step().
 
         We know all the functions that are called in succession since the simulation is configured
@@ -428,8 +427,8 @@ class Sim:
             If any settings change, the pipeline of functions needs to be reconstructed.
 
         Returns:
-            The pure JAX function that steps through the simulation. It takes the current SimData
-            and the number of steps to simulate, and returns the updated SimData.
+            The pure JAX function that steps through the simulation. It takes the current Data and
+            the number of steps to simulate, and returns the updated Data.
         """
         # Snapshot the pipeline functions into a tuple. jax.jit traces lazily on the first call,
         # so without a snapshot, modifying the pipeline between building and the first step would
@@ -437,7 +436,7 @@ class Sim:
         pipeline = tuple(self.step_pipeline.values())
 
         # None is required by jax.lax.scan to unpack the tuple returned by single_step.
-        def single_step(data: SimData, _: None) -> tuple[SimData, None]:
+        def single_step(data: Data, _: None) -> tuple[Data, None]:
             for fn in pipeline:
                 data = fn(data)
             return data, None
@@ -450,7 +449,7 @@ class Sim:
         # Having n_steps as a static argument is fine, since patterns with n_steps > 1 will almost
         # always use the same n_steps value for successive calls.
         @partial(jax.jit, static_argnames="n_steps")
-        def step(data: SimData, n_steps: int = 1) -> SimData:
+        def step(data: Data, n_steps: int = 1) -> Data:
             data, _ = jax.lax.scan(single_step, data, length=n_steps, unroll=1)
             data = data.replace(core=data.core.replace(mjx_synced=False))  # Flag mjx data as stale
             return data
@@ -458,7 +457,7 @@ class Sim:
         self._step = step
         return step
 
-    def build_reset_fn(self) -> Callable[[SimData, SimData, Array | None], SimData]:
+    def build_reset_fn(self) -> Callable[[Data, Data, Array | None], Data]:
         """Build the reset function for the current simulation configuration.
 
         Note:
@@ -466,8 +465,8 @@ class Sim:
             current pipeline and returns the function for pure functional style programming.
 
         Returns:
-            The pure JAX function that resets simulation data. It takes the current SimData, default
-            SimData, and an optional mask for worlds to reset, returning the updated SimData.
+            The pure JAX function that resets simulation data. It takes the current Data, default
+            Data, and an optional mask for worlds to reset, returning the updated Data.
         """
         # Snapshot the pipeline functions into a tuple. jax.jit traces lazily on the first call,
         # so without a snapshot, modifying the pipeline between building and the first reset would
@@ -475,7 +474,7 @@ class Sim:
         pipeline = tuple(self.reset_pipeline.values())
 
         @jax.jit
-        def reset(data: SimData, default_data: SimData, mask: Array | None = None) -> SimData:
+        def reset(data: Data, default_data: Data, mask: Array | None = None) -> Data:
             for fn in pipeline:
                 data = fn(data, default_data, mask)
             data = data.replace(core=data.core.replace(mjx_synced=False))  # Flag mjx data as stale
@@ -484,7 +483,7 @@ class Sim:
         self._reset = reset
         return reset
 
-    def build_data(self) -> SimData:
+    def build_data(self) -> Data:
         """Build the simulation data for the current configuration.
 
         Note:
@@ -507,7 +506,7 @@ class Sim:
             self.data = build_sharded_data(partial(self.init_data, *freqs), rng_key, self.mesh)
         return self.data
 
-    def shard(self, mesh: Mesh) -> SimData:
+    def shard(self, mesh: Mesh) -> Data:
         """Distribute the data, default data and MJX data over a mesh along the world axis.
 
         Args:
@@ -527,7 +526,7 @@ class Sim:
         self.mjx_data = jax.device_put(self.mjx_data, world)
         return self.data
 
-    def build_default_data(self) -> SimData:
+    def build_default_data(self) -> Data:
         """Initialize the default data for the simulation.
 
         Note:
@@ -557,7 +556,7 @@ class Sim:
         body_rate_freq: int,
         force_torque_freq: int,
         rng_key: Array,
-    ) -> SimData:
+    ) -> Data:
         """Initialize the simulation data."""
         device = self.device if self.mesh is None else None  # Sharded data is placed by the caller
         drone_name = "drone_fused" if self.fused_mjx_model else "drone"
@@ -565,9 +564,9 @@ class Sim:
             self.mj_model.body(f"{i}:{drone_name}").mocapid.item() for i in range(self.n_drones)
         ]
         N, D = self.n_worlds, self.n_drones
-        data = SimData(
-            states=SimState.create(N, D, device),
-            controls=SimControls.create(
+        data = Data(
+            drones=Drones.create(N, D, device),
+            controls=Controls.create(
                 N,
                 D,
                 self.control,
@@ -578,13 +577,13 @@ class Sim:
                 force_torque_freq,
                 device,
             ),
-            params=SimParams.create(self.dynamics, self.drone, device),
-            core=SimCore.create(self.freq, N, D, drone_mocap_ids, rng_key, device),
+            params=Params.create(self.dynamics, self.drone, device),
+            core=Core.create(self.freq, N, D, drone_mocap_ids, rng_key, device),
         )
         if D > 1:  # If multiple drones, arrange them in a grid
             grid = grid_2d(D)
-            states = data.states.replace(pos=data.states.pos.at[..., :2].set(grid))
-            data = data.replace(states=states)
+            drones = data.drones.replace(pos=data.drones.pos.at[..., :2].set(grid))
+            data = data.replace(drones=drones)
         return data
 
     @property
@@ -639,7 +638,7 @@ class Sim:
 
     def build_contact_fn(
         self, ignore: Sequence[str | int | tuple[str | int, str | int]] = ()
-    ) -> Callable[[Data], Array]:
+    ) -> Callable[[mjx.Data], Array]:
         """Build a function that flags each drone in contact with any other body.
 
         Args:
@@ -690,17 +689,17 @@ class Sim:
         return contact_bodies(self.mjx_data, geom2body)
 
     @staticmethod
-    def _reset(data: SimData, default_data: SimData, mask: Array | None = None) -> SimData:
+    def _reset(data: Data, default_data: Data, mask: Array | None = None) -> Data:
         raise NotInitializedError("_reset call before building the simulation pipeline.")
 
     @staticmethod
-    def _step(data: SimData, n_steps: int) -> SimData:
+    def _step(data: Data, n_steps: int) -> Data:
         raise NotInitializedError("_step call before building the simulation pipeline.")
 
 
 def build_control_fns(
     control: Control, dynamics: Dynamics
-) -> tuple[tuple[str, Callable[[SimData], SimData]], ...]:
+) -> tuple[tuple[str, Callable[[Data], Data]], ...]:
     """Select the named control stages for the given control mode.
 
     Note:
@@ -736,7 +735,7 @@ def build_control_fns(
     return stages
 
 
-def select_dynamics_fn(dynamics: Dynamics) -> Callable[[SimData], SimStateDeriv]:
+def select_dynamics_fn(dynamics: Dynamics) -> Callable[[Data], Derivatives]:
     """Select the dynamics function for the given dynamics mode."""
     match dynamics:
         case Dynamics.first_principles:
@@ -752,8 +751,8 @@ def select_dynamics_fn(dynamics: Dynamics) -> Callable[[SimData], SimStateDeriv]
 
 
 def select_integrate_fn(
-    integrator: Integrator, dynamics_fn: Callable[[SimData], SimStateDeriv]
-) -> Callable[[SimData], SimData]:
+    integrator: Integrator, dynamics_fn: Callable[[Data], Derivatives]
+) -> Callable[[Data], Data]:
     """Select the integration function for the given dynamics and integrator mode."""
     match integrator:
         case Integrator.euler:
@@ -768,7 +767,7 @@ def select_integrate_fn(
     return partial(integrate_fn, deriv_fn=dynamics_fn)
 
 
-def reset(data: SimData, default_data: SimData, mask: Array | None = None) -> SimData:
+def reset(data: Data, default_data: Data, mask: Array | None = None) -> Data:
     """Reset the simulation data to the default data for the worlds specified by the mask.
 
     Without a mask, the full data is restored. The mask selects along the world axis, so it only
@@ -779,12 +778,12 @@ def reset(data: SimData, default_data: SimData, mask: Array | None = None) -> Si
     return pytree_replace(data, default_data, world_mask(data), mask)
 
 
-def increment_steps(data: SimData) -> SimData:
+def increment_steps(data: Data) -> Data:
     """Increment the simulation steps."""
     return data.replace(core=data.core.replace(steps=data.core.steps + 1))
 
 
-def contacts(data: Data, *, geom2drone: Array, geom2body: Array, ignored: Array) -> Array:
+def contacts(data: mjx.Data, *, geom2drone: Array, geom2body: Array, ignored: Array) -> Array:
     """Detect contacts for each drone in each world with all pairs that are not ignored."""
     contact = data._impl.contact
     own_geom = jnp.concat((contact.geom1, contact.geom2), axis=-1)  # Each contact from both sides
@@ -797,16 +796,16 @@ def contacts(data: Data, *, geom2drone: Array, geom2body: Array, ignored: Array)
 
 
 @jax.jit
-def contact_bodies(data: Data, geom2body: Array) -> tuple[Array, Array, Array]:
+def contact_bodies(data: mjx.Data, geom2body: Array) -> tuple[Array, Array, Array]:
     """Map both geoms of each contact to their bodies."""
     contact = data._impl.contact
     return geom2body[contact.geom1], geom2body[contact.geom2], contact.dist < 0
 
 
 @jax.jit
-def sync_sim2mjx(data: SimData, mjx_data: Data, mjx_model: Model) -> tuple[SimData, Data]:
+def sync_sim2mjx(data: Data, mjx_data: mjx.Data, mjx_model: mjx.Model) -> tuple[Data, mjx.Data]:
     """Synchronize the simulation data with the MuJoCo mjx_model."""
-    pos, quat = data.states.pos, data.states.quat
+    pos, quat = data.drones.pos, data.drones.quat
     quat_mjx = jnp.roll(quat, 1, axis=-1)  # MuJoCo quat is [w, x, y, z], ours is [x, y, z, w]
     ids = data.core.drone_mocap_ids
     mocap_pos = mjx_data.mocap_pos.at[:, ids, :].set(pos)
@@ -820,14 +819,14 @@ def sync_sim2mjx(data: SimData, mjx_data: Data, mjx_model: Model) -> tuple[SimDa
     return data, mjx_data
 
 
-def clip_floor_pos(data: SimData) -> SimData:
+def clip_floor_pos(data: Data) -> Data:
     """Clip the position of the drone to the floor."""
-    clip = data.states.pos[..., 2] < -0.001
-    clip_pos = data.states.pos.at[..., 2].set(jnp.where(clip, -0.001, data.states.pos[..., 2]))
-    clip_vel = data.states.vel.at[..., :3].set(
-        jnp.where(clip[..., None], 0, data.states.vel[..., :3])
+    clip = data.drones.pos[..., 2] < -0.001
+    clip_pos = data.drones.pos.at[..., 2].set(jnp.where(clip, -0.001, data.drones.pos[..., 2]))
+    clip_vel = data.drones.vel.at[..., :3].set(
+        jnp.where(clip[..., None], 0, data.drones.vel[..., :3])
     )
-    return data.replace(states=data.states.replace(pos=clip_pos, vel=clip_vel))
+    return data.replace(drones=data.drones.replace(pos=clip_pos, vel=clip_vel))
 
 
 def rotor_vel_limits(dynamics: Dynamics, drone: Drone) -> tuple[float, float]:
@@ -841,8 +840,8 @@ def rotor_vel_limits(dynamics: Dynamics, drone: Drone) -> tuple[float, float]:
 
 
 def clip_rotor_vel_cmd(
-    data: SimData, lower: Array | float, upper: Array | float, dynamics: Dynamics
-) -> SimData:
+    data: Data, lower: Array | float, upper: Array | float, dynamics: Dynamics
+) -> Data:
     """Clip the rotor command (RPM for first principles, collective thrust otherwise)."""
     if dynamics == Dynamics.first_principles:
         rotor_vel = jnp.clip(data.controls.rotor_vel, lower, upper)
@@ -853,7 +852,7 @@ def clip_rotor_vel_cmd(
 
 
 @partial(jax.jit, static_argnames="device")
-def seed_sim(data: SimData, seed: int, device: Device) -> SimData:
+def seed_sim(data: Data, seed: int, device: Device) -> Data:
     """JIT-compiled seeding function."""
     rng_key = jax.device_put(jax.random.key(seed), device)
     return data.replace(core=data.core.replace(rng_key=rng_key))

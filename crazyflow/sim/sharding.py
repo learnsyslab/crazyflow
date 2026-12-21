@@ -21,9 +21,9 @@ if TYPE_CHECKING:
 
     from jax import Array, Device
     from jax.sharding import Mesh
-    from mujoco.mjx import Data
+    from mujoco import mjx
 
-    from crazyflow.sim.data import SimData
+    from crazyflow.sim.data import Data
 
 WORLD_AXIS = "worlds"
 """Name of the mesh axis that the worlds are distributed over."""
@@ -44,7 +44,7 @@ def world_mesh(devices: Sequence[Device]) -> Mesh:
     return jax.make_mesh(axes, names, axis_types=(AxisType.Auto,), devices=devices)
 
 
-def placement(data: SimData, mesh: Mesh) -> SimData:
+def placement(data: Data, mesh: Mesh) -> Data:
     """Build the placement that distributes the worlds of the simulation data over a mesh.
 
     Note:
@@ -63,7 +63,7 @@ def placement(data: SimData, mesh: Mesh) -> SimData:
     return jax.tree.map(lambda indexed: world if indexed else replicated, world_mask(data))
 
 
-def shard(data: SimData, mesh: Mesh) -> SimData:
+def shard(data: Data, mesh: Mesh) -> Data:
     """Distribute the worlds of the simulation data over a mesh.
 
     Args:
@@ -77,8 +77,8 @@ def shard(data: SimData, mesh: Mesh) -> SimData:
 
 
 def build_sharded_data(
-    create: Callable[[int | Array], SimData], rng_key: int | Array, mesh: Mesh
-) -> SimData:
+    create: Callable[[int | Array], Data], rng_key: int | Array, mesh: Mesh
+) -> Data:
     """Build simulation data distributed over a mesh.
 
     Tracing the construction lets us put the result directly on the mesh and prevents data from
@@ -97,7 +97,7 @@ def build_sharded_data(
     return jax.jit(create, out_shardings=placement(jax.eval_shape(create, rng_key), mesh))(rng_key)
 
 
-def build_sharded_mjx_data(data: Data, n_worlds: int, mesh: Mesh) -> Data:
+def build_sharded_mjx_data(data: mjx.Data, n_worlds: int, mesh: Mesh) -> mjx.Data:
     """Distribute the per-world MJX data over a mesh without materialising on a single device.
 
     Args:

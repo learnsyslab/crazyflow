@@ -45,22 +45,22 @@ def reset_sim(sim: Sim) -> None:
     hover_thrust = sim.data.params.mass * -sim.data.params.gravity_vec[-1]
 
     if sim.dynamics == Dynamics.first_principles:
-        motor_forces = jnp.broadcast_to(hover_thrust / 4.0, sim.data.states.rotor_vel.shape)
+        motor_forces = jnp.broadcast_to(hover_thrust / 4.0, sim.data.drones.rotor_vel.shape)
         rotor_vel = motor_force2rotor_vel(motor_forces, sim.data.params.rpm2thrust)
     elif sim.dynamics in (Dynamics.so_rpy_rotor, Dynamics.so_rpy_rotor_drag):
         # These models store collective thrust in the shared rotor velocity state.
         hover_state = (hover_thrust - sim.data.params.acc_coef) / sim.data.params.cmd_f_coef
-        rotor_vel = jnp.broadcast_to(hover_state, sim.data.states.rotor_vel.shape)
+        rotor_vel = jnp.broadcast_to(hover_state, sim.data.drones.rotor_vel.shape)
     else:
         # The rotor state is unused by so_rpy, but keep its reset state nonzero too.
-        rotor_vel = jnp.broadcast_to(hover_thrust, sim.data.states.rotor_vel.shape)
+        rotor_vel = jnp.broadcast_to(hover_thrust, sim.data.drones.rotor_vel.shape)
 
-    states = sim.data.states.replace(
-        pos=sim.data.states.pos.at[...].set(initial_state[..., 0:3]),
-        vel=sim.data.states.vel.at[...].set(initial_state[..., 3:6]),
-        rotor_vel=sim.data.states.rotor_vel.at[...].set(rotor_vel),
+    drones = sim.data.drones.replace(
+        pos=sim.data.drones.pos.at[...].set(initial_state[..., 0:3]),
+        vel=sim.data.drones.vel.at[...].set(initial_state[..., 3:6]),
+        rotor_vel=sim.data.drones.rotor_vel.at[...].set(rotor_vel),
     )
-    sim.data = sim.data.replace(states=states)
+    sim.data = sim.data.replace(drones=drones)
 
 
 def main(plot: bool = False, render: bool = False) -> None:
@@ -76,12 +76,12 @@ def main(plot: bool = False, render: bool = False) -> None:
         times = np.arange(n_steps + 1) / sim.control_freq
         commands = np.stack([trajectory(t) for t in times])
         reference = commands[:, 0, 0, 0:3]
-        positions = [sim.data.states.pos[0, 0]]
+        positions = [sim.data.drones.pos[0, 0]]
 
         for i, cmd in enumerate(commands[1:]):
             sim.state_control(cmd)
             sim.step(sim.freq // sim.control_freq)
-            positions.append(sim.data.states.pos[0, 0])
+            positions.append(sim.data.drones.pos[0, 0])
             if ((i * FPS) % sim.control_freq) < FPS and render:
                 sim.render()
 

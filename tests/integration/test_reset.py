@@ -7,14 +7,14 @@ import pytest
 import crazyflow  # noqa: F401, register gymnasium envs
 from crazyflow.control import Control
 from crazyflow.sim import Dynamics, Sim
-from crazyflow.sim.data import SimData
+from crazyflow.sim.data import Data
 from crazyflow.utils import CORE_NDIM_KEY
 
 
-def vectorize_state(data: SimData) -> jnp.ndarray:
+def vectorize_state(data: Data) -> jnp.ndarray:
     """Stack the drone states into a (n_worlds, n_drones, 17) array."""
-    s = data.states
-    return jnp.concat([s.pos, s.quat, s.vel, s.ang_vel, s.rotor_vel], axis=-1)
+    d = data.drones
+    return jnp.concat([d.pos, d.quat, d.vel, d.ang_vel, d.rotor_vel], axis=-1)
 
 
 @pytest.mark.integration

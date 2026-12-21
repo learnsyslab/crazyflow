@@ -18,7 +18,7 @@ from crazyflow.sim.sensors.depth import build_render_depth_fn, render_depth
 def main(plot: bool = False):
     sim = Sim()
     sim.data = sim.data.replace(
-        states=sim.data.states.replace(pos=sim.data.states.pos.at[..., 2].set(0.2))
+        drones=sim.data.drones.replace(pos=sim.data.drones.pos.at[..., 2].set(0.2))
     )
     # The easiest way to get depth images is to use the render_depth function
     dist = render_depth(sim, camera=0, resolution=(100, 100), include_drone=False)

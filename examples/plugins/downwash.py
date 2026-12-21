@@ -28,7 +28,7 @@ from crazyflow.sim.pipeline import insert_fn_before
 if TYPE_CHECKING:
     from jax import Array
 
-    from crazyflow.sim.data import SimData
+    from crazyflow.sim.data import Data
 
 # Physical parameters for the cf21B_500
 AIR_DENSITY = 1.225  # kg/m^3
@@ -65,13 +65,13 @@ def downwash_speed(s: Array, r: Array, u_hover: Array) -> Array:
     return jnp.where(s_normalized > 0.1, speed, 0.0)
 
 
-def downwash_fn(data: SimData) -> SimData:
+def downwash_fn(data: Data) -> Data:
     """Apply downwash-induced thrust loss and drag as a world-frame external wrench.
 
     The source flow originates at each drone centre, while the field is sampled
     at every target rotor and CoM in the source's body frame.
     """
-    body_to_world = R.from_quat(data.states.quat)
+    body_to_world = R.from_quat(data.drones.quat)
 
     mixing_matrix = data.params.mixing_matrix
     drag_matrix = data.params.drag_matrix
@@ -79,16 +79,16 @@ def downwash_fn(data: SimData) -> SimData:
     offsets = data.params.L * jnp.stack(
         [-mixing_matrix[1], mixing_matrix[0], jnp.zeros_like(mixing_matrix[0])], axis=-1
     )
-    rotor_offsets_world = R.from_quat(data.states.quat[..., None, :]).apply(offsets)
-    rotor_positions = data.states.pos[..., None, :] + rotor_offsets_world
+    rotor_offsets_world = R.from_quat(data.drones.quat[..., None, :]).apply(offsets)
+    rotor_positions = data.drones.pos[..., None, :] + rotor_offsets_world
 
-    sample_positions = jnp.concatenate([rotor_positions, data.states.pos[..., None, :]], axis=2)
+    sample_positions = jnp.concatenate([rotor_positions, data.drones.pos[..., None, :]], axis=2)
 
     # Axis 1 indexes the source, axis 2 the target, and axis 3 its rotors then CoM.
-    source_to_target = data.states.pos[:, :, None, None, :] - sample_positions[:, None, :, :, :]
+    source_to_target = data.drones.pos[:, :, None, None, :] - sample_positions[:, None, :, :, :]
 
     # Broadcast each source rotation across all target drones and sampling points.
-    source_to_target_body = R.from_quat(data.states.quat[..., None, None, :]).apply(
+    source_to_target_body = R.from_quat(data.drones.quat[..., None, None, :]).apply(
         source_to_target, inverse=True
     )
     s = source_to_target_body[..., 2]
@@ -118,7 +118,7 @@ def downwash_fn(data: SimData) -> SimData:
 
     # [2] Eq. (5): each motor loses a fraction b_v * U_D of its current thrust
     loss_fraction = THRUST_DECAY_COEFFICIENT * rotor_inflow
-    rotor_vel = data.states.rotor_vel
+    rotor_vel = data.drones.rotor_vel
     k0, k1, k2 = (
         data.params.rpm2thrust[..., 0],
         data.params.rpm2thrust[..., 1],
@@ -141,13 +141,13 @@ def downwash_fn(data: SimData) -> SimData:
     lever = jnp.array([1.0, 1.0, 0.0])
     torque_body = (mixing_matrix @ (thrust_delta * data.params.L)[..., None])[..., 0] * lever
 
-    states = data.states.replace(
+    drones = data.drones.replace(
         force=body_to_world.apply(force_body), torque=body_to_world.apply(torque_body)
     )
-    return data.replace(states=states)
+    return data.replace(drones=drones)
 
 
-def plot_hover_velocity_field(source_positions: np.ndarray, data: SimData) -> None:
+def plot_hover_velocity_field(source_positions: np.ndarray, data: Data) -> None:
     """Plot the far-field downwash-speed magnitude in the y=0 plane."""
     import matplotlib.pyplot as plt
 
@@ -201,7 +201,7 @@ def main(plot: bool = False) -> None:
     lower_start = np.array([-0.5, 0.0, first_run_height])
 
     sim.data = sim.data.replace(
-        states=sim.data.states.replace(pos=jnp.array([[upper_pos, lower_start]]))
+        drones=sim.data.drones.replace(pos=jnp.array([[upper_pos, lower_start]]))
     )
     sim.build_default_data()
 
@@ -242,9 +242,9 @@ def main(plot: bool = False) -> None:
         sim.state_control(command)
         sim.step(sim.freq // sim.control_freq)
 
-        z_positions.append(sim.data.states.pos[0, :, 2])
-        downwash_force_z.append(sim.data.states.force[0, 1, 2])
-        downwash_pitch_torque.append(sim.data.states.torque[0, 1, 1])
+        z_positions.append(sim.data.drones.pos[0, :, 2])
+        downwash_force_z.append(sim.data.drones.force[0, 1, 2])
+        downwash_pitch_torque.append(sim.data.drones.torque[0, 1, 1])
         if ((i * fps) % sim.control_freq) < fps:
             sim.render()
 
@@ -266,7 +266,7 @@ def plot_results(
     downwash_force_z: list[Array],
     downwash_pitch_torque: list[Array],
     upper_pos: np.ndarray,
-    data: SimData,
+    data: Data,
     control_freq: int,
 ) -> None:
     """Plot the passes of the lower drone and the downwash field of the hovering drone."""

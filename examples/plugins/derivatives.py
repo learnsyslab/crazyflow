@@ -5,7 +5,7 @@ The dynamics need the current state and input, so we evaluate them before integr
 of the step, they are the derivative at the previous state. Finite differences are taken after
 integration and give the derivative from the previous to the current state. For Euler integration,
 both methods are identical up to numerical noise. Other integrators differ, as shown here for RK4.
-Both plugins store a `SimStateDeriv` in the plugins dict. The plot compares them while the drone
+Both plugins store a `Derivatives` in the plugins dict. The plot compares them while the drone
 flies a figure-eight.
 
 Run with `--plot` to plot the results, which requires matplotlib from the `tests` environment.
@@ -25,33 +25,33 @@ import numpy as np
 from jax.scipy.spatial.transform import Rotation as R
 
 from crazyflow.sim import Sim
-from crazyflow.sim.data import SimStateDeriv
+from crazyflow.sim.data import Derivatives
 from crazyflow.sim.dynamics import first_principles_dynamics
 from crazyflow.sim.pipeline import append_fn, insert_fn_before
 
 if TYPE_CHECKING:
-    from crazyflow.sim.data import SimData
+    from crazyflow.sim.data import Data
 
 DURATION = 10.0  # s, one loop of the figure-eight
 
 
-def dynamics_deriv(data: SimData) -> SimData:
+def dynamics_deriv(data: Data) -> Data:
     """Evaluate the dynamics."""
-    return data.replace(plugins=data.plugins | {"states_deriv": first_principles_dynamics(data)})
+    return data.replace(plugins=data.plugins | {"derivatives": first_principles_dynamics(data)})
 
 
-def finite_diff_deriv(data: SimData) -> SimData:
-    """Differentiate the states over the last step."""
-    prev, states, freq = data.plugins["prev_states"], data.states, data.core.freq
-    rot = R.from_quat(prev.quat).inv() * R.from_quat(states.quat)
-    deriv = SimStateDeriv(
-        vel=(states.pos - prev.pos) * freq,
+def finite_diff_deriv(data: Data) -> Data:
+    """Differentiate the drone states over the last step."""
+    prev, drones, freq = data.plugins["prev_drones"], data.drones, data.core.freq
+    rot = R.from_quat(prev.quat).inv() * R.from_quat(drones.quat)
+    deriv = Derivatives(
+        vel=(drones.pos - prev.pos) * freq,
         ang_vel=rot.as_rotvec() * freq,
-        acc=(states.vel - prev.vel) * freq,
-        ang_acc=(states.ang_vel - prev.ang_vel) * freq,
-        rotor_acc=(states.rotor_vel - prev.rotor_vel) * freq,
+        acc=(drones.vel - prev.vel) * freq,
+        ang_acc=(drones.ang_vel - prev.ang_vel) * freq,
+        rotor_acc=(drones.rotor_vel - prev.rotor_vel) * freq,
     )
-    return data.replace(plugins=data.plugins | {"fd_states_deriv": deriv, "prev_states": states})
+    return data.replace(plugins=data.plugins | {"fd_derivatives": deriv, "prev_drones": drones})
 
 
 def trajectory(t: float) -> np.ndarray:
@@ -68,11 +68,11 @@ def main(plot: bool = False):
     for integrator in ("euler", "rk4"):
         sim = Sim(dynamics="first_principles", control="state", integrator=integrator)
         pos = jnp.asarray(trajectory(0.0)[..., :3], device=sim.device)
-        sim.data = sim.data.replace(states=sim.data.states.replace(pos=pos))
+        sim.data = sim.data.replace(drones=sim.data.drones.replace(pos=pos))
         plugins = {
-            "states_deriv": SimStateDeriv.create(sim.n_worlds, sim.n_drones, sim.device),
-            "fd_states_deriv": SimStateDeriv.create(sim.n_worlds, sim.n_drones, sim.device),
-            "prev_states": sim.data.states,
+            "derivatives": Derivatives.create(sim.n_worlds, sim.n_drones, sim.device),
+            "fd_derivatives": Derivatives.create(sim.n_worlds, sim.n_drones, sim.device),
+            "prev_drones": sim.data.drones,
         }
         sim.data = sim.data.replace(plugins=sim.data.plugins | plugins)
 
@@ -81,7 +81,7 @@ def main(plot: bool = False):
         sim.build_default_data()
         sim.build_step_fn()
 
-        log = {"states_deriv": [], "fd_states_deriv": []}
+        log = {"derivatives": [], "fd_derivatives": []}
         for i in range(int(DURATION * sim.control_freq)):
             sim.state_control(trajectory(i / sim.control_freq))
             sim.step(sim.freq // sim.control_freq)
@@ -100,7 +100,7 @@ def main(plot: bool = False):
         plot_results(results, sim.control_freq)
 
 
-def plot_results(results: dict[str, tuple[SimStateDeriv, SimStateDeriv]], freq: int):
+def plot_results(results: dict[str, tuple[Derivatives, Derivatives]], freq: int):
     import matplotlib.pyplot as plt
 
     fig, axes = plt.subplots(2, 2, sharex=True, figsize=(12, 7))
