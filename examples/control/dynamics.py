@@ -8,9 +8,6 @@ Run with `--plot` to plot the results, which requires matplotlib from the `tests
 """
 
 import argparse
-import os
-
-os.environ["SCIPY_ARRAY_API"] = "1"
 
 import jax.numpy as jnp
 import numpy as np

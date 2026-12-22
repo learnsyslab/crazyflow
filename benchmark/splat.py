@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING, Callable
 # splax rasterizes with warp, which needs GPU memory outside JAX's pool. Disable JAX preallocation
 # before it initializes so both share the device. Must run before the first jax import.
 os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
-os.environ["SCIPY_ARRAY_API"] = "1"
 
 import fire
 import jax

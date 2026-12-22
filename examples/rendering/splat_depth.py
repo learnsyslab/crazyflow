@@ -13,7 +13,6 @@ import logging
 import os
 from typing import TYPE_CHECKING
 
-os.environ["SCIPY_ARRAY_API"] = "1"
 os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
 
 import jax

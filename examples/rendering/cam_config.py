@@ -4,10 +4,6 @@ The script renders the same flight twice, first with the default camera and then
 that looks at the origin from a fixed distance, elevation, and azimuth.
 """
 
-import os
-
-os.environ["SCIPY_ARRAY_API"] = "1"
-
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 

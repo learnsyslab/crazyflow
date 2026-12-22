@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import os
 from typing import TYPE_CHECKING
-
-os.environ["SCIPY_ARRAY_API"] = "1"
 
 import gymnasium
 import jax

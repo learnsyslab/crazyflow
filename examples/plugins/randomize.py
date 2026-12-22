@@ -7,10 +7,6 @@ ensures that repeated resets do not compound. An optional mask limits randomizat
 worlds.
 """
 
-import os
-
-os.environ["SCIPY_ARRAY_API"] = "1"
-
 import jax
 import jax.numpy as jnp
 import numpy as np

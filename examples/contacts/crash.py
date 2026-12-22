@@ -3,10 +3,6 @@
 The drone hovers for three seconds and is then commanded below the floor.
 """
 
-import os
-
-os.environ["SCIPY_ARRAY_API"] = "1"
-
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 

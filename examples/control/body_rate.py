@@ -5,10 +5,6 @@ drone at its current yaw and counteract the commanded rates. The example sets th
 gains to zero to freely track the body rates.
 """
 
-import os
-
-os.environ["SCIPY_ARRAY_API"] = "1"
-
 from functools import partial
 
 import jax.numpy as jnp

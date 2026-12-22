@@ -7,10 +7,7 @@ plot the difference between the two.
 
 from __future__ import annotations
 
-import os
 from typing import TYPE_CHECKING
-
-os.environ["SCIPY_ARRAY_API"] = "1"
 
 import jax.numpy as jnp
 import numpy as np

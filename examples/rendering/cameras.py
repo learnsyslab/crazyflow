@@ -8,10 +8,7 @@ matplotlib from the `tests` environment.
 """
 
 import argparse
-import os
 import time
-
-os.environ["SCIPY_ARRAY_API"] = "1"
 
 import mujoco
 import numpy as np

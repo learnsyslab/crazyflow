@@ -6,19 +6,15 @@ Run with `--plot` to plot the results, which requires matplotlib from the `tests
 """
 
 import argparse
-import os
 
 import jax
 import numpy as np
 from numpy.typing import NDArray
+from scipy.spatial.transform import Rotation as R
 
 from crazyflow.sim import Sim
 from crazyflow.sim.data import SimData
 from crazyflow.sim.pipeline import insert_fn_before
-
-os.environ["SCIPY_ARRAY_API"] = "1"
-
-from scipy.spatial.transform import Rotation as R
 
 
 def disturbance_fn(data: SimData) -> SimData:

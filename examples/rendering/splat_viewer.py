@@ -8,10 +8,7 @@ Requires splax (`pip install "crazyflow[splats]"`).
 from __future__ import annotations
 
 import logging
-import os
 import time
-
-os.environ["SCIPY_ARRAY_API"] = "1"
 
 import numpy as np
 from scipy.spatial.transform import Rotation as R

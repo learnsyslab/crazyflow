@@ -10,10 +10,7 @@ Run with `--plot` to plot the results, which requires matplotlib from the `tests
 from __future__ import annotations
 
 import argparse
-import os
 from typing import TYPE_CHECKING
-
-os.environ["SCIPY_ARRAY_API"] = "1"
 
 import jax.numpy as jnp
 import numpy as np

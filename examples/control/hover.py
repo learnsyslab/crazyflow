@@ -4,10 +4,6 @@ This is the minimal end-to-end loop: create a `Sim`, reset it, apply a state com
 forward.
 """
 
-import os
-
-os.environ["SCIPY_ARRAY_API"] = "1"
-
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 

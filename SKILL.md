@@ -61,9 +61,6 @@ Registration alone produces roughly 40 parametrized tests. These do not include 
 
 Pure, batched, array-API functions with no dependency on `Sim`.
 
-- Import crazyflow before scipy. `crazyflow/__init__.py` sets `SCIPY_ARRAY_API=1` and imports scipy
-  immediately, and scipy cannot be reconfigured once loaded. Transitive imports through acados or
-  sklearn trigger this too.
 - `dynamics` and `control` each have `load_params(name, drone)`, returning everything defined for
   the drone, and `load_fn_params(fn, drone)`, which filters to the signature of `fn` and
   drops the rest. Additional platform data is stored as a comment in the drone MJCF.

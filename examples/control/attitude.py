@@ -4,10 +4,6 @@ This level bypasses the Mellinger position loop and is typical for RL agents tha
 targets.
 """
 
-import os
-
-os.environ["SCIPY_ARRAY_API"] = "1"
-
 from functools import partial
 
 import numpy as np

@@ -1,9 +1,5 @@
 """Example where 4 drones fly upwards in a spiral motion."""
 
-import os
-
-os.environ["SCIPY_ARRAY_API"] = "1"
-
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 

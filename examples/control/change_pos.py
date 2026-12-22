@@ -4,10 +4,6 @@ JAX arrays are immutable, so `sim.data` cannot be changed in place. Instead, `re
 new `sim.data` with the position and rotor velocities of the drone set to new values.
 """
 
-import os
-
-os.environ["SCIPY_ARRAY_API"] = "1"
-
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 
