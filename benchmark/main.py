@@ -28,13 +28,13 @@ def step(sim: Sim, cmd: jax.Array):
     jax.block_until_ready(sim.data)
 
 
-def contacts(sim: Sim, cmd: jax.Array):
-    step(sim, cmd)
+def contacts(sim: Sim):
+    sim.data = sim.data.replace(core=sim.data.core.replace(mjx_synced=False))
     jax.block_until_ready(sim.contacts())
 
 
-def render_depth(sim: Sim, cmd: jax.Array, render: Callable[[Sim], jax.Array]):
-    step(sim, cmd)
+def render_depth(sim: Sim, render: Callable[[Sim], jax.Array]):
+    sim.data = sim.data.replace(core=sim.data.core.replace(mjx_synced=False))
     jax.block_until_ready(render(sim))
 
 
@@ -70,9 +70,9 @@ def measure(name: str, n_worlds: int, n_drones: int, device: str, n_steps: int) 
     cmd = jnp.zeros((n_worlds, n_drones, 4), device=jax.devices(device)[0]).at[..., 3].set(0.4)
     fn = {
         "step": partial(step, sim, cmd),
-        "contacts": partial(contacts, sim, cmd),
+        "contacts": partial(contacts, sim),
         "render_depth": partial(
-            render_depth, sim, cmd, build_render_depth_fn(sim.mjx_model, resolution=(64, 64))
+            render_depth, sim, build_render_depth_fn(sim.mjx_model, resolution=(64, 64))
         ),
     }[name]
     fn()  # Warmup call for JIT compilation
