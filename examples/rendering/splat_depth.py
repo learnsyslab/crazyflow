@@ -61,9 +61,9 @@ def main(plot: bool = False):
 
     # Start on the lap so the controller does not have to fly in from the origin first
     cmd = trajectory(0.0)
-    states = sim.data.states.replace(pos=sim.data.states.pos.at[...].set(cmd[..., :3]))
-    states = states.replace(quat=states.quat.at[...].set(cmd[..., 9:13]))
-    sim.data = sim.data.replace(states=states)
+    drones = sim.data.drones.replace(pos=sim.data.drones.pos.at[...].set(cmd[..., :3]))
+    drones = drones.replace(quat=drones.quat.at[...].set(cmd[..., 9:13]))
+    sim.data = sim.data.replace(drones=drones)
 
     update_plot = plot_depth() if plot else None
     for i in range(DURATION * FPS):

@@ -26,7 +26,7 @@ def main():
     duration = 5.0
     fps = 50
 
-    start_xy = sim.data.states.pos[..., :2]
+    start_xy = sim.data.drones.pos[..., :2]
     for i in range(int(duration * sim.control_freq)):
         sim.state_control(trajectory(start_xy, i / sim.control_freq))
         sim.step(sim.freq // sim.control_freq)

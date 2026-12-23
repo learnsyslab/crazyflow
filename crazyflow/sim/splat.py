@@ -14,7 +14,7 @@ any device. Camera sensors rasterize significantly faster on the GPU.
 from __future__ import annotations
 
 from functools import wraps
-from typing import TYPE_CHECKING, Any, Callable, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, Callable
 
 import jax
 import jax.numpy as jnp
@@ -37,9 +37,6 @@ if TYPE_CHECKING:
 
 # splax's tiled kernels need cooperative blocks to render correctly on the CPU
 wp.config.enable_cpu_blocks = True
-
-Params = ParamSpec("Params")
-Return = TypeVar("Return")
 
 SPLATS_KEY = "splats"
 """Key of the [SplatData][crazyflow.sim.splat.SplatData] in ``sim.data.plugins``."""
@@ -72,11 +69,11 @@ class SplatData:
         return self.means, self.log_scales, self.quats, self.sh_colors, self.logit_opacities
 
 
-def requires_splats(fn: Callable[Params, Return]) -> Callable[Params, Return]:
+def requires_splats[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
     """Decorator to ensure that the simulation has splats attached."""
 
     @wraps(fn)
-    def wrapper(sim: Sim, *args: Any, **kwargs: Any) -> Return:
+    def wrapper(sim: Sim, *args: Any, **kwargs: Any) -> R:
         if SPLATS_KEY not in sim.data.plugins:
             raise RuntimeError("No splats attached to this simulation, call attach_splats first")
         return fn(sim, *args, **kwargs)

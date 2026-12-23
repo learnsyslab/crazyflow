@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from jax import Device
 
     from crazyflow._typing import Array  # To be changed to array_api_typing later
-    from crazyflow.sim.data import SimData
+    from crazyflow.sim.data import Data
 
 
 def state2attitude(
@@ -631,17 +631,17 @@ class MellingerForceTorqueData:
         )
 
 
-def control_state2attitude(data: SimData) -> SimData:
+def control_state2attitude(data: Data) -> Data:
     """Compute the updated controls for the state controller."""
-    states = data.states
+    drones = data.drones
     state_ctrl: MellingerStateData = data.controls.state
     assert state_ctrl is not None, "Using state controller without initialized data"
     mask = controllable(data.core.steps, data.core.freq, state_ctrl.steps, state_ctrl.freq)
     state_ctrl = leaf_replace(state_ctrl, mask, cmd=state_ctrl.staged_cmd)
     rpyt, pos_err_i = state2attitude(
-        states.pos,
-        states.quat,
-        states.vel,
+        drones.pos,
+        drones.quat,
+        drones.vel,
         state_ctrl.cmd,
         pos_err_i=state_ctrl.pos_err_i,
         ctrl_freq=state_ctrl.freq,
@@ -654,9 +654,9 @@ def control_state2attitude(data: SimData) -> SimData:
     return data.replace(controls=data.controls.replace(state=state_ctrl, attitude=attitude_ctrl))
 
 
-def control_attitude2force_torque(data: SimData) -> SimData:
+def control_attitude2force_torque(data: Data) -> Data:
     """Compute the updated controls for the attitude controller."""
-    states = data.states
+    drones = data.drones
     attitude_ctrl: MellingerAttitudeData = data.controls.attitude
     assert attitude_ctrl is not None, "Using attitude controller without initialized data"
     mask = controllable(data.core.steps, data.core.freq, attitude_ctrl.steps, attitude_ctrl.freq)
@@ -668,8 +668,8 @@ def control_attitude2force_torque(data: SimData) -> SimData:
         ang_vel_des=attitude_ctrl.staged_ang_vel_des,
     )
     force, torque, rot_err_i = _attitude2force_torque(
-        states.quat,
-        states.ang_vel,
+        drones.quat,
+        drones.ang_vel,
         attitude_ctrl.cmd[..., :3],
         attitude_ctrl.ang_vel_des,
         attitude_ctrl.cmd[..., 3],
@@ -680,27 +680,27 @@ def control_attitude2force_torque(data: SimData) -> SimData:
         **attitude_ctrl.params,
     )
     attitude_ctrl = leaf_replace(
-        attitude_ctrl, mask, rot_err_i=rot_err_i, prev_ang_vel=states.ang_vel, steps=data.core.steps
+        attitude_ctrl, mask, rot_err_i=rot_err_i, prev_ang_vel=drones.ang_vel, steps=data.core.steps
     )
     ft_ctrl = leaf_replace(
         data.controls.force_torque, mask, staged_cmd=jnp.concat([force, torque], axis=-1)
     )
     return data.replace(
-        states=states, controls=data.controls.replace(attitude=attitude_ctrl, force_torque=ft_ctrl)
+        drones=drones, controls=data.controls.replace(attitude=attitude_ctrl, force_torque=ft_ctrl)
     )
 
 
-def control_body_rate2force_torque(data: SimData) -> SimData:
+def control_body_rate2force_torque(data: Data) -> Data:
     """Compute the updated controls for the body rate controller."""
-    states = data.states
+    drones = data.drones
     body_rate_ctrl: MellingerBodyRateData = data.controls.body_rate
     assert body_rate_ctrl is not None, "Using body rate controller without initialized data"
     mask = controllable(data.core.steps, data.core.freq, body_rate_ctrl.steps, body_rate_ctrl.freq)
     prev_cmd = body_rate_ctrl.cmd
     body_rate_ctrl = leaf_replace(body_rate_ctrl, mask, cmd=body_rate_ctrl.staged_cmd)
     force, torque, rot_err_i = body_rate2force_torque(
-        states.quat,
-        states.ang_vel,
+        drones.quat,
+        drones.ang_vel,
         body_rate_ctrl.cmd,
         prev_ang_vel=body_rate_ctrl.prev_ang_vel,
         prev_cmd=prev_cmd,
@@ -712,7 +712,7 @@ def control_body_rate2force_torque(data: SimData) -> SimData:
         body_rate_ctrl,
         mask,
         rot_err_i=rot_err_i,
-        prev_ang_vel=states.ang_vel,
+        prev_ang_vel=drones.ang_vel,
         steps=data.core.steps,
     )
     ft_ctrl = leaf_replace(
@@ -723,7 +723,7 @@ def control_body_rate2force_torque(data: SimData) -> SimData:
     )
 
 
-def control_commit_attitude(data: SimData) -> SimData:
+def control_commit_attitude(data: Data) -> Data:
     """Commit the staged attitude command to the controller setpoint."""
     attitude_ctrl: MellingerAttitudeData = data.controls.attitude
     mask = controllable(data.core.steps, data.core.freq, attitude_ctrl.steps, attitude_ctrl.freq)
@@ -731,7 +731,7 @@ def control_commit_attitude(data: SimData) -> SimData:
     return data.replace(controls=data.controls.replace(attitude=attitude_ctrl))
 
 
-def control_force_torque2rotor_vel(data: SimData) -> SimData:
+def control_force_torque2rotor_vel(data: Data) -> Data:
     """Compute the updated controls for the thrust controller."""
     ft_ctrl: MellingerForceTorqueData = data.controls.force_torque
     assert ft_ctrl is not None, "Using force torque controller without initialized data"

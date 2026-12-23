@@ -1,6 +1,6 @@
 """Unit tests for the simulation plugin system.
 
-Plugins are callables of the form ``fn(data: SimData) -> SimData`` that are inserted into
+Plugins are callables of the form ``fn(data: Data) -> Data`` that are inserted into
 ``sim.step_pipeline``. They can store arbitrary state in ``sim.data.plugins``. State that is batched
 over worlds has to declare its dimensions without batch axes so that resets can mask it.
 """
@@ -21,7 +21,7 @@ from crazyflow.utils import CORE_NDIM_KEY
 if TYPE_CHECKING:
     from jax import Array
 
-    from crazyflow.sim.data import SimData
+    from crazyflow.sim.data import Data
 
 
 @flax.struct.dataclass
@@ -36,13 +36,13 @@ class Counter:
         return Counter(jnp.zeros((n_worlds, 1), jnp.int32))
 
 
-def counter_plugin(data: SimData) -> SimData:
+def counter_plugin(data: Data) -> Data:
     """Increment plugins["counter"] by 1 on every simulation step."""
     counter = data.plugins["counter"]
     return data.replace(plugins=data.plugins | {"counter": Counter(counter.count + 1)})
 
 
-def accumulater_plugin(data: SimData) -> SimData:
+def accumulater_plugin(data: Data) -> Data:
     """Accumulate plugins["counter"] on every simulation step."""
     accumulated, counter = data.plugins["accumulated"], data.plugins["counter"]
     return data.replace(
@@ -52,7 +52,7 @@ def accumulater_plugin(data: SimData) -> SimData:
 
 @pytest.mark.unit
 def test_empty_by_default():
-    """SimData.plugins is an empty dict when no plugins are registered."""
+    """Data.plugins is an empty dict when no plugins are registered."""
     sim = Sim()
     assert sim.data.plugins == {}, f"Expected empty plugins dict, got {sim.data.plugins}"
     sim.close()

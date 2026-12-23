@@ -7,7 +7,7 @@ from jax import Array
 
 from crazyflow.dynamics import Dynamics
 from crazyflow.envs.drone_env import DroneEnv
-from crazyflow.sim.data import SimData
+from crazyflow.sim.data import Data
 from crazyflow.sim.visualize import draw_line, draw_points
 from crazyflow.utils import leaf_replace
 
@@ -87,13 +87,13 @@ class FigureEightEnv(DroneEnv):
     def obs(self) -> dict[str, Array]:
         obs = super().obs()
         idx = (self.steps + self.sample_offsets[None, ...]) % self.trajectory.shape[0]
-        dpos = self.trajectory[idx, ...] - self.sim.data.states.pos
+        dpos = self.trajectory[idx, ...] - self.sim.data.drones.pos
         obs["local_samples"] = dpos.reshape(-1, 3 * self.n_samples)
         return obs
 
     def reward(self) -> Array:
         return self._reward(
-            self.terminated(), self.sim.data.states.pos, self.trajectory[self.steps.squeeze()]
+            self.terminated(), self.sim.data.drones.pos, self.trajectory[self.steps.squeeze()]
         )
 
     @property
@@ -118,11 +118,11 @@ class FigureEightEnv(DroneEnv):
         return hit_floor | bounding_box
 
     @staticmethod
-    def _reset_randomization(data: SimData, _: SimData, mask: Array) -> SimData:
+    def _reset_randomization(data: Data, _: Data, mask: Array) -> Data:
         """Randomize the initial position and velocity of the drones.
 
         This function will get compiled into the reset function of the simulation. Therefore, it
-        must take data and mask as input arguments and must return a SimData object.
+        must take data and mask as input arguments and must return a Data object.
         """
         # Sample initial position
         shape = (data.core.n_worlds, data.core.n_drones, 3)
@@ -131,5 +131,5 @@ class FigureEightEnv(DroneEnv):
         data = data.replace(core=data.core.replace(rng_key=key))
         pos = jax.random.uniform(key=pos_key, shape=shape, minval=pmin, maxval=pmax)
         vel = jax.random.uniform(key=vel_key, shape=shape, minval=-0.5, maxval=0.5)
-        data = data.replace(states=leaf_replace(data.states, mask, pos=pos, vel=vel))
+        data = data.replace(drones=leaf_replace(data.drones, mask, pos=pos, vel=vel))
         return data

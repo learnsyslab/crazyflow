@@ -5,7 +5,7 @@ from __future__ import annotations
 import tomllib
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Callable
 
 import jax
 from jax import Array
@@ -18,9 +18,6 @@ if TYPE_CHECKING:
 
     from crazyflow._typing import Array  # To be changed to array_api_typing later
     from crazyflow.drones import Drone
-
-P = ParamSpec("P")
-R = TypeVar("R")
 
 
 class Control(StrEnum):
@@ -63,7 +60,7 @@ class Control(StrEnum):
     default = attitude
 
 
-def parametrize(
+def parametrize[**P, R](
     fn: Callable[P, R], drone: Drone, xp: ModuleType | None = None, device: str | None = None
 ) -> Callable[P, R]:
     """Parametrize a controller function with the default controller parameters for a drone.

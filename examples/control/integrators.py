@@ -26,10 +26,10 @@ def main(plot: bool = False):
         thrust = 1.2 * sim.data.params.mass * -sim.data.params.gravity_vec[-1]
         rpm = motor_force2rotor_vel(thrust / 4, sim.data.params.rpm2thrust)
         sim.rotor_vel_control(np.broadcast_to(rpm, (sim.n_worlds, sim.n_drones, 4)))
-        z = [sim.data.states.pos[0, 0, 2]]
+        z = [sim.data.drones.pos[0, 0, 2]]
         for _ in range(int(DURATION * sim.freq)):
             sim.step(1)
-            z.append(sim.data.states.pos[0, 0, 2])
+            z.append(sim.data.drones.pos[0, 0, 2])
         sim.close()
         heights[integrator] = np.array(z)
         print(f"{integrator.value}: z = {z[-1]:.4f} m after {DURATION} s")

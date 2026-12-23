@@ -8,7 +8,7 @@ from jax import Array
 
 from crazyflow.dynamics import Dynamics
 from crazyflow.envs.drone_env import DroneEnv
-from crazyflow.sim.data import SimState
+from crazyflow.sim.data import Drones
 
 
 class LandingEnv(DroneEnv):
@@ -49,17 +49,17 @@ class LandingEnv(DroneEnv):
     def obs(self) -> dict[str, Array]:
         obs = super().obs()
         # drop n_drones dimension, as it is always 1 for now
-        obs["difference_to_goal"] = self._goal - self.sim.data.states.pos[:, 0, :]
+        obs["difference_to_goal"] = self._goal - self.sim.data.drones.pos[:, 0, :]
         return obs
 
     def reward(self) -> Array:
-        return self._reward(self.terminated(), self.sim.data.states, self._goal)
+        return self._reward(self.terminated(), self.sim.data.drones, self._goal)
 
     @staticmethod
     @jax.jit
-    def _reward(terminated: Array, states: SimState, goal: Array) -> Array:
-        norm_distance = jnp.linalg.norm(states.pos[:, 0, :] - goal, axis=-1)
-        speed = jnp.linalg.norm(states.vel[:, 0, :], axis=-1)
+    def _reward(terminated: Array, drones: Drones, goal: Array) -> Array:
+        norm_distance = jnp.linalg.norm(drones.pos[:, 0, :] - goal, axis=-1)
+        speed = jnp.linalg.norm(drones.vel[:, 0, :], axis=-1)
         reward = jnp.exp(-2.0 * norm_distance) * jnp.exp(-2.0 * speed)
         reward = jnp.where(terminated, -1.0, reward)
         return reward

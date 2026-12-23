@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import fields, is_dataclass
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, Callable
 
 import jax
 import jax.numpy as jnp
@@ -33,12 +33,7 @@ def grid_2d(n: int, spacing: float = 1.0, center: Array | None = None) -> Array:
     return grid[order[:n]]
 
 
-T = TypeVar("T")  # PyTree type
-P = ParamSpec("P")
-R = TypeVar("R")
-
-
-def world_mask(tree: T) -> T:
+def world_mask[T](tree: T) -> T:
     """Flag the arrays of a PyTree that are indexed by world.
 
     Fields declare their number of dimensions without batch axes with the CORE_NDIM_KEY metadata.
@@ -79,7 +74,7 @@ def _declares_fields(node: Any) -> bool:
     return is_dataclass(node) and not jax.tree_util.all_leaves([node])
 
 
-def pytree_replace(tree: T, new_tree: T, batched: T, mask: Array | None = None) -> T:
+def pytree_replace[T](tree: T, new_tree: T, batched: T, mask: Array | None = None) -> T:
     """Overwrite batched leaves of a PyTree with values from another PyTree filtered by a mask.
 
     Args:
@@ -98,7 +93,7 @@ def pytree_replace(tree: T, new_tree: T, batched: T, mask: Array | None = None) 
     return jax.tree.map(_replace, tree, new_tree, batched)
 
 
-def leaf_replace(tree: T, mask: Array | None = None, **kwargs: dict[str, Array]) -> T:
+def leaf_replace[T](tree: T, mask: Array | None = None, **kwargs: dict[str, Array]) -> T:
     """Replace elements of a PyTree with the given keyword arguments.
 
     If a mask is provided, the replacement is applied only to the elements indicated by the mask.
@@ -139,7 +134,7 @@ def enable_cache(
         jax.config.update("jax_persistent_cache_enable_xla_caches", "all")
 
 
-def parametrize(
+def parametrize[**P, R](
     fn: Callable[P, R],
     drone: str,
     load_params: Callable[..., dict],

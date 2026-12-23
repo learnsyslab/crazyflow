@@ -10,10 +10,10 @@ from crazyflow.control.core import controllable as _controllable
 if TYPE_CHECKING:
     from jax import Array
 
-    from crazyflow.sim.data import SimData
+    from crazyflow.sim.data import Data
 
 
-def state_control(data: SimData, controls: Array) -> SimData:
+def state_control(data: Data, controls: Array) -> Data:
     """State control function."""
     assert data.controls.mode == Control.state, f"control type {data.controls.mode} not enabled"
     assert controls.shape == (data.core.n_worlds, data.core.n_drones, 16), "controls shape mismatch"
@@ -24,7 +24,7 @@ def state_control(data: SimData, controls: Array) -> SimData:
     return data
 
 
-def attitude_control(data: SimData, controls: Array) -> SimData:
+def attitude_control(data: Data, controls: Array) -> Data:
     """Attitude control function.
 
     We need to stage the attitude controls because the so_rpy dynamics mode operates directly on
@@ -42,7 +42,7 @@ def attitude_control(data: SimData, controls: Array) -> SimData:
     return data
 
 
-def body_rate_control(data: SimData, controls: Array) -> SimData:
+def body_rate_control(data: Data, controls: Array) -> Data:
     """Body rate control function."""
     assert data.controls.mode == Control.body_rate, f"control type {data.controls.mode} not enabled"
     assert controls.shape == (data.core.n_worlds, data.core.n_drones, 4), "controls shape mismatch"
@@ -54,7 +54,7 @@ def body_rate_control(data: SimData, controls: Array) -> SimData:
     )
 
 
-def force_torque_control(data: SimData, controls: Array) -> SimData:
+def force_torque_control(data: Data, controls: Array) -> Data:
     """Force-torque control function."""
     assert data.controls.mode == Control.force_torque, (
         f"control type {data.controls.mode} not enabled"
@@ -69,7 +69,7 @@ def force_torque_control(data: SimData, controls: Array) -> SimData:
     return data
 
 
-def rotor_vel_control(data: SimData, controls: Array) -> SimData:
+def rotor_vel_control(data: Data, controls: Array) -> Data:
     """Rotor velocity control.
 
     Directly set the desired rotor velocities of the drone.
@@ -80,7 +80,7 @@ def rotor_vel_control(data: SimData, controls: Array) -> SimData:
     return data.replace(controls=data.controls.replace(rotor_vel=controls))
 
 
-def controllable(data: SimData) -> Array:
+def controllable(data: Data) -> Array:
     """Check which worlds can currently update their controllers."""
     controls = data.controls
     match data.controls.mode:
