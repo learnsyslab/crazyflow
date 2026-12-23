@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 from collections import OrderedDict
 from functools import partial, wraps
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, Callable
 
 import jax
 import jax.numpy as jnp
@@ -49,11 +49,8 @@ if TYPE_CHECKING:
     from jax.sharding import Mesh
     from numpy.typing import NDArray
 
-P = ParamSpec("P")  # Represents arbitrary parameters
-Return = TypeVar("Return")  # Represents the return type
 
-
-def requires_mujoco_sync(fn: Callable[P, Return]) -> Callable[P, Return]:
+def requires_mujoco_sync[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
     """Decorator to ensure that the simulation data is synchronized with the MuJoCo mjx data."""
 
     @wraps(fn)

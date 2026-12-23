@@ -5,7 +5,7 @@ from __future__ import annotations
 import tomllib
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, Callable
 
 import numpy as np
 
@@ -15,10 +15,6 @@ from crazyflow.utils import parametrize as _parametrize
 
 if TYPE_CHECKING:
     from types import ModuleType
-
-F = TypeVar("F", bound=Callable[..., Any])
-P = ParamSpec("P")
-R = TypeVar("R")
 
 
 class Dynamics(StrEnum):
@@ -31,7 +27,7 @@ class Dynamics(StrEnum):
     default = first_principles
 
 
-def supports(rotor_dynamics: bool = True) -> Callable[[F], F]:
+def supports[F: Callable[..., Any]](rotor_dynamics: bool = True) -> Callable[[F], F]:
     """Decorator that declares which optional inputs a dynamics function supports.
 
     The decorator attaches a ``__dynamics_features__`` attribute to the wrapper, which
@@ -53,7 +49,7 @@ def supports(rotor_dynamics: bool = True) -> Callable[[F], F]:
     return decorator
 
 
-def parametrize(
+def parametrize[**P, R](
     fn: Callable[P, R], drone: Drone, xp: ModuleType | None = None, device: str | None = None
 ) -> Callable[P, R]:
     """Parametrize a dynamics function with the default dynamics parameters for a drone.

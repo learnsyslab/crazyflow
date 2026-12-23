@@ -9,12 +9,10 @@ replacing, and inserting stages.
 from __future__ import annotations
 
 from collections import OrderedDict
-from typing import Callable, TypeVar
-
-F = TypeVar("F", bound=Callable)
+from typing import Callable
 
 
-def append_fn(pipeline: OrderedDict[str, F], fn: F, name: str | None = None):
+def append_fn[F: Callable](pipeline: OrderedDict[str, F], fn: F, name: str | None = None):
     """Append a function to the end of the pipeline.
 
     Args:
@@ -28,7 +26,7 @@ def append_fn(pipeline: OrderedDict[str, F], fn: F, name: str | None = None):
     pipeline[_resolve_name(pipeline, name, fn)] = fn
 
 
-def prepend_fn(pipeline: OrderedDict[str, F], fn: F, name: str | None = None):
+def prepend_fn[F: Callable](pipeline: OrderedDict[str, F], fn: F, name: str | None = None):
     """Prepend a function to the beginning of the pipeline.
 
     Args:
@@ -45,7 +43,7 @@ def prepend_fn(pipeline: OrderedDict[str, F], fn: F, name: str | None = None):
     pipeline.update(OrderedDict(items))
 
 
-def replace_fn(pipeline: OrderedDict[str, F], fn: F, name: str):
+def replace_fn[F: Callable](pipeline: OrderedDict[str, F], fn: F, name: str):
     """Replace the function of an existing stage in the pipeline.
 
     Args:
@@ -61,7 +59,7 @@ def replace_fn(pipeline: OrderedDict[str, F], fn: F, name: str):
     pipeline[name] = fn
 
 
-def remove_fn(pipeline: OrderedDict[str, F], name: str):
+def remove_fn[F: Callable](pipeline: OrderedDict[str, F], name: str):
     """Remove a stage from the pipeline.
 
     Args:
@@ -73,7 +71,9 @@ def remove_fn(pipeline: OrderedDict[str, F], name: str):
     del pipeline[name]
 
 
-def insert_fn_before(pipeline: OrderedDict[str, F], anchor: str, fn: F, name: str | None = None):
+def insert_fn_before[F: Callable](
+    pipeline: OrderedDict[str, F], anchor: str, fn: F, name: str | None = None
+):
     """Insert a function directly before an existing stage in the pipeline.
 
     Args:
@@ -85,7 +85,9 @@ def insert_fn_before(pipeline: OrderedDict[str, F], anchor: str, fn: F, name: st
     _insert(pipeline, anchor, fn, _resolve_name(pipeline, name, fn), offset=0)
 
 
-def insert_fn_after(pipeline: OrderedDict[str, F], anchor: str, fn: F, name: str | None = None):
+def insert_fn_after[F: Callable](
+    pipeline: OrderedDict[str, F], anchor: str, fn: F, name: str | None = None
+):
     """Insert a function directly after an existing stage in the pipeline.
 
     Args:
@@ -97,7 +99,9 @@ def insert_fn_after(pipeline: OrderedDict[str, F], anchor: str, fn: F, name: str
     _insert(pipeline, anchor, fn, _resolve_name(pipeline, name, fn), offset=1)
 
 
-def _insert(pipeline: OrderedDict[str, F], anchor: str, fn: F, name: str | None, offset: int):
+def _insert[F: Callable](
+    pipeline: OrderedDict[str, F], anchor: str, fn: F, name: str | None, offset: int
+):
     if anchor not in pipeline:
         raise KeyError(f"No stage named '{anchor}'. Available stages: {tuple(pipeline.keys())}")
     name = _resolve_name(pipeline, name, fn)
@@ -107,7 +111,7 @@ def _insert(pipeline: OrderedDict[str, F], anchor: str, fn: F, name: str | None,
     pipeline.update(OrderedDict(items))
 
 
-def _resolve_name(pipeline: OrderedDict[str, F], name: str | None, fn: F) -> str:
+def _resolve_name[F: Callable](pipeline: OrderedDict[str, F], name: str | None, fn: F) -> str:
     assert callable(fn), f"Expected fn to be callable, got {fn}"
     if name is None:
         name = getattr(fn, "__name__", None)
